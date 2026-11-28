@@ -219,6 +219,7 @@ export async function setDialogSchedule(page, platform, publishAt, article = fal
           }
           const textNode = [...target.querySelectorAll('*')].find(node =>
             node.childElementCount === 0 && norm(node.textContent) === norm(expected));
+          document.getElementById('__mm_timing_option')?.removeAttribute('id');
           (textNode || target).id = '__mm_timing_option';
           return { ok: true };
         }, value);
