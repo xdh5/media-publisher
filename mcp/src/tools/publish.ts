@@ -11,8 +11,8 @@ const videoItemSchema = {
     widescreen_thumbnail_path: { type: "string" },
     ai_chapters: { type: "boolean", description: "抖音智能章节" },
     declare_original: { type: "boolean" },
-    generate_image_text: { type: "boolean" },
-    system_cover_index: { type: "integer", minimum: 0 },
+    generate_image_text: { type: "boolean", description: "仅头条视频：是否生成图文" },
+    system_cover_index: { type: "integer", minimum: 0, description: "仅头条视频：未提供自定义封面时使用的系统封面索引" },
     category: { type: "string" },
     youtube_options: { type: "object", properties: {
       privacy_status: { type: "string", enum: ["private", "unlisted", "public"] },

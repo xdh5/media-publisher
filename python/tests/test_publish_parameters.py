@@ -56,7 +56,7 @@ class PublishParametersTest(unittest.TestCase):
             ("bilibili", {"category": "知识"}, {"--category": "知识", "--widescreen-cover": "封面/宽图.png"}, []),
             ("wechat_channels", {"bt2": "这是六个汉字", "sph_product_id": "123", "declare_original": True},
              {"--bt2": "这是六个汉字", "--sph-product-id": "123", "--portrait-cover": "封面/竖图.png"}, ["--declare-original"]),
-            ("kuaishou", {"generate_image_text": False, "system_cover_index": 0, "draft": True},
+            ("toutiao", {"generate_image_text": False, "system_cover_index": 0, "draft": True},
              {"--generate-image-text": "false", "--system-cover-index": "0"}, ["--draft"]),
         ]
         for platform, item, values, flags in cases:
