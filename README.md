@@ -11,6 +11,7 @@
 | `src/shared` | 浏览器平台别名、参数规范及校验 |
 | `python/publishing` | 账号路由、预约、批次编排与公开发布接口 |
 | `python/platform_api` | 官方平台账号查询及上传适配器 |
+| `python/platform_api/zernio` | TikTok、Instagram、Facebook 共用的请求和帖子处理 |
 | `mcp/src` | MCP 参数声明、进程调用和后台任务 |
 
 CLI 与 MCP 共用 Python 官方发布派发入口；账号查询和授权核验共用官方账号服务。Publisher 不依赖调用方的业务模块或数据库。
@@ -97,4 +98,4 @@ YouTube Python 集成见 [公开接口](docs/python-youtube-api.md)。
 
 独立安装及发布参数检查见 [发布参数验收](docs/publish-parameter-verification.md)。
 
-感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia) 和 [social-auto-upload](https://github.com/dreammis/social-auto-upload)。许可证：[GPL-2.0-only](LICENSE)。
+感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia)。许可证：[GPL-2.0-only](LICENSE)。

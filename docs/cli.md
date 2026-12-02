@@ -277,4 +277,4 @@ node dist/index.js
 
 ## 许可
 
-感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia) 和 [social-auto-upload](https://github.com/dreammis/social-auto-upload)。许可证：[GPL-2.0-only](../LICENSE)、[小红书上游 MIT](../LICENSE.social-auto-upload)。
+感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia)。许可证：[GPL-2.0-only](../LICENSE)。
