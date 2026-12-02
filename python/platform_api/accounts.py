@@ -49,4 +49,3 @@ def list_platform_accounts(group: str, platform: str | None = None) -> list[dict
             "display_name": item["page_name"],
         })
     return rows
-
