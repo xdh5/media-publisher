@@ -80,6 +80,8 @@ Get-Content -Raw -Encoding utf8 ./accounts.json | python -m publishing configure
 
 抖音、快手、头条、B站、视频号在登录确认、预检和上传前均执行双重检查：监听客户端自身身份请求的响应内容，并检查真实发布页上传控件或编辑器。两项都通过才允许上传；不主动重发身份接口，不使用 LLM 判断。视频号页面检查覆盖无界 Shadow DOM 和内容 iframe。
 
+国内目标发布成功统一以客户端正式提交接口的成功响应为准：抖音 `status_code=0`、快手 `result=1`、B站 `code=0`、头条视频 `status=0` 且 `data.Code=0`、头条文章及微头条 `code=0`、视频号 `errCode=0`。仅 HTTP 成功、页面跳转、成功提示、预览或自动保存均不能替代正式提交回执。收到成功回执后结束发布，不等待审核或作品公开状态。
+
 运行日志：`logs/`。超时截图和诊断：`logs/publish-stalls/`。
 
 ## MCP

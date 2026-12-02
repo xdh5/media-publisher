@@ -2,6 +2,8 @@ import { setPublishStage } from "../publishStage.js";
 import { resolveSphSurface } from "./sphSurface.js";
 import { uploadSphCovers } from "./sphCover.js";
 import path from "path";
+import fs from "fs";
+import { runWithPublishResponse } from "../publishApiResponse.js";
 import maybeClosePublishWindow from "./closeWindow.js";
 import { resolveVideoLinkOption } from "../../../shared/videoLink.js";
 import {
@@ -95,94 +97,40 @@ async function clickSphDraftButton(page) {
   await page.waitForTimeout(1000);
 }
 
+/** 只接收正式创建作品的响应，页面提示和跳转不作为成功依据。 */
 async function clickSphPublishButton(page) {
-  await clickSphFormButton(page, "发布", "publish");
-  await waitSphPublishConfirmed(page);
-}
-
-/**
- * 点击不等于平台接收。必须等到成功提示或离开创建页，才能向 CLI / MCP 回报成功。
- * 同时记录可见提示和按钮，方便定位二次确认、字段校验或平台拦截。
- */
-async function waitSphPublishConfirmed(page) {
-  let lastSnapshot = null;
-  while (!page.isClosed()) {
-    await page.evaluate(() => {
-      const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
-      const direct = [...root.querySelectorAll("button")].find(button =>
-        button.textContent.trim() === "直接发表" && button.getBoundingClientRect().width > 0 && !button.disabled);
-      if (direct) direct.click();
+  let waiting = true;
+  try {
+    const receipt = await runWithPublishResponse(page, "视频号正式发表", response => {
+      const url = new URL(response.url());
+      return response.request().method() === "POST" && url.hostname === "channels.weixin.qq.com" && [
+        "/cgi-bin/mmfinderassistant-bin/post/post_create",
+        "/micro/content/cgi-bin/mmfinderassistant-bin/post/post_create",
+      ].includes(url.pathname.replace(/\/$/, ""));
+    }, async () => {
+      await clickSphFormButton(page, "发布", "publish");
+      // 平台可能要求二次确认；正式提交响应到达后立即停止检查。
+      while (waiting && !page.isClosed()) {
+        const confirmed = await page.evaluate(() => {
+          const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
+          const direct = [...root.querySelectorAll("button")].find(button =>
+            button.textContent.trim() === "直接发表" && button.getBoundingClientRect().width > 0 && !button.disabled);
+          if (!direct) return false;
+          direct.click();
+          return true;
+        });
+        if (confirmed) return;
+        await page.waitForTimeout(250);
+      }
     });
-    const snapshot = await page
-      .evaluate(() => {
-        const app = document.querySelector("wujie-app.wujie_iframe");
-        const root = app?.shadowRoot || document;
-        const isVisible = (node) => {
-          const style = window.getComputedStyle(node);
-          const rect = node.getBoundingClientRect();
-          return (
-            node.isConnected &&
-            style.display !== "none" &&
-            style.visibility !== "hidden" &&
-            rect.width > 0 &&
-            rect.height > 0
-          );
-        };
-        const nodes = root
-          ? Array.from(root.querySelectorAll("div,span,p,button,[role='alert'],[role='dialog']"))
-          : [];
-        const texts = Array.from(
-          new Set(
-            nodes
-              .filter(isVisible)
-              .map((node) => String(node.textContent || "").replace(/\s+/g, " ").trim())
-              .filter((text) => text && text.length <= 120)
-          )
-        );
-        const importantTexts = texts.filter((text) =>
-          /成功|失败|错误|请|不能|无法|确认|发表|发布|审核|违规|重试/.test(text)
-        );
-        const buttons = nodes
-          .filter((node) => node.matches("button,[role='button']") && isVisible(node))
-          .map((node) => ({
-            text: String(node.textContent || "").replace(/\s+/g, "").trim(),
-            disabled:
-              Boolean(node.disabled) || node.getAttribute("aria-disabled") === "true",
-          }));
-        return {
-          url: location.href,
-          importantTexts: importantTexts.slice(-30),
-          buttons: buttons.slice(-20),
-        };
-      })
-      .catch((error) => ({
-        url: "",
-        importantTexts: [],
-        buttons: [],
-        inspectError: error && error.message ? error.message : String(error),
-      }));
-    lastSnapshot = snapshot;
-
-    const url = String(snapshot.url || "");
-    const joined = (snapshot.importantTexts || []).join(" | ");
-    if (url && !/\/post\/create(?:[/?#]|$)/.test(url)) {
-      console.log(`[sph] 平台已离开创建页：${url}`);
-      return;
+    const body = receipt.body;
+    if (body.errCode !== 0) {
+      throw new Error(`视频号发表接口失败：业务码 ${body.errCode ?? "缺失"}，${body.errMsg || "平台未确认成功"}`);
     }
-    if (/发表成功|发布成功|提交成功|已发表|已发布/.test(joined)) {
-      console.log(`[sph] 平台确认发布成功：${joined}`);
-      return;
-    }
-    if (/发布失败|发表失败|提交失败|发布错误|网络错误|请重试|无法发布|不能发布/.test(joined)) {
-      throw new Error(`视频号平台拒绝发布：${joined}`);
-    }
-
-    console.log(`[sph][publish-wait] ${JSON.stringify(snapshot)}`);
-    await page.waitForTimeout(2000);
+    return { apiReceipt: { requestPath: receipt.requestPath, httpStatus: receipt.httpStatus, statusCode: body.errCode } };
+  } finally {
+    waiting = false;
   }
-  throw new Error(
-    `点击发表后未收到视频号成功确认：${JSON.stringify(lastSnapshot || {})}`
-  );
 }
 
 /**
@@ -504,6 +452,8 @@ async function fallbackLinkFailureToDraft(page, data, window, event, error) {
 export default async function (page, data, window, event, onFinish) {
   const isDraftMode =
     data.publishMode === "draft" || data.publishToDraft === true;
+  let submitting = false;
+  let publication;
 
   console.log(data);
   await page.waitForTimeout(1000 * 5);
@@ -622,25 +572,24 @@ export default async function (page, data, window, event, onFinish) {
 
     // 所有表单项（包括商品）完成后，草稿和发布只能二选一执行。
     setPublishStage(page, "提交视频号发布或草稿并等待确认");
-    if (isDraftMode) await clickSphDraftButton(page);
-    else await clickSphPublishButton(page);
-    console.log(
-      isDraftMode ? "✅ 视频号视频已保存草稿" : "✅ 视频号视频发布成功"
-    );
-    setTimeout(() => {
-      event.reply("puppeteerFile-done", {
-        ...data,
-        status: true,
-        scheduled: isOfficialSchedule,
-        officialScheduled: isOfficialSchedule,
-        message: isDraftMode
-          ? "保存草稿成功"
-          : isOfficialSchedule
-            ? `视频号官方定时发表已预约: ${data.publishAt}`
-            : "发布成功",
-      });
-      maybeClosePublishWindow(data, window);
-    }, 5000);
+    if (isDraftMode) {
+      await clickSphDraftButton(page);
+    } else {
+      submitting = true;
+      publication = await clickSphPublishButton(page);
+      fs.writeFileSync(path.join(path.dirname(path.resolve(data.filePath)), "wechat-channels-publication.json"), JSON.stringify(publication, null, 2));
+      setPublishStage(page, "视频号正式提交接口已确认成功");
+    }
+    event.reply("puppeteerFile-done", {
+      ...data,
+      status: true,
+      scheduled: isOfficialSchedule,
+      officialScheduled: isOfficialSchedule,
+      outcome: publication,
+      message: isDraftMode ? "保存草稿成功" : isOfficialSchedule
+        ? `视频号官方定时发表已预约: ${data.publishAt}` : "视频号发表接口已确认成功",
+    });
+    maybeClosePublishWindow(data, window);
   } catch (err) {
     const detail =
       (err && err.message) || (typeof err === "string" ? err : String(err));
@@ -648,6 +597,8 @@ export default async function (page, data, window, event, onFinish) {
     event.reply("puppeteerFile-done", {
       ...data,
       status: false,
+      needsAttention: submitting,
+      outcome: publication || (submitting ? "unknown" : undefined),
       message:
         detail && detail.length > 400
           ? `${detail.slice(0, 400)}…`
@@ -657,4 +608,4 @@ export default async function (page, data, window, event, onFinish) {
   }
 }
 
-export { fillSphTextAsBefore, applySphCreativeStatement, waitSphUploadProcessing, clickSphPublishButton, waitSphPublishConfirmed };
+export { fillSphTextAsBefore, applySphCreativeStatement, waitSphUploadProcessing, clickSphPublishButton };

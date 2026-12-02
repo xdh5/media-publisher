@@ -1,4 +1,5 @@
 import { setPublishStage } from "../publishStage.js";
+import { runWithPublishResponse } from "../publishApiResponse.js";
 import fs from 'fs';
 import path from 'path';
 
@@ -116,15 +117,14 @@ export async function setBilibiliSchedule(page, text) {
 
 export async function submitBilibiliVideo(page, data) {
   setPublishStage(page, '提交B站投稿并等待接口回执');
-  const response = page.waitForResponse(r => r.request().method() === 'POST' && /\/x\/vu\/web\/(add|edit)(\/|\?|$)/.test(r.url()), { timeout: 0 });
-  await page.$eval('.submit-container .submit-add', e => e.click());
-  const submitted = await response;
-  if (!submitted.ok()) throw new Error(`B站投稿接口返回HTTP ${submitted.status()}`);
-  const result = await submitted.json();
+  const receipt = await runWithPublishResponse(page, 'B站正式投稿', response =>
+    response.request().method() === 'POST' && /\/x\/vu\/web\/(add|edit)(\/|\?|$)/.test(response.url()),
+  () => page.$eval('.submit-container .submit-add', element => element.click()));
+  const result = receipt.body;
   if (result.code !== 0) throw new Error(`B站拒绝投稿：${result.message || JSON.stringify(result)}`);
   const aid = result.data?.aid || result.data?.archive?.aid;
   const bvid = result.data?.bvid || result.data?.archive?.bvid;
-  const body = submitted.request().postData() || '{}';
+  const body = receipt.request.postData() || '{}';
   const payload = scheduledRequests.get(page)?.submitted || JSON.parse(body);
   if (payload.title !== data.data.bt1) throw new Error('B站已提交稿件标题与本次任务不一致');
   const scheduled = Boolean(data.officialScheduledPublish);
@@ -133,5 +133,6 @@ export async function submitBilibiliVideo(page, data) {
     if (Number(payload.dtime) !== expected) throw new Error('B站提交的预约时间与指定时间不一致');
   }
   fs.writeFileSync(path.join(path.dirname(path.resolve(data.filePath)), 'bilibili-submit-response.json'), JSON.stringify({ aid, bvid, title: payload.title, dtime: payload.dtime || 0, cover: payload.cover, cover16_9: payload.cover16_9 }, null, 2));
-  return { aid, bvid, video_id: bvid || (aid ? String(aid) : ""), video_url: bvid ? `https://www.bilibili.com/video/${bvid}` : '', scheduled, publish_at: scheduled ? data.publishAt : null };
+  return { aid, bvid, video_id: bvid || (aid ? String(aid) : ""), video_url: bvid ? `https://www.bilibili.com/video/${bvid}` : '', scheduled, publish_at: scheduled ? data.publishAt : null,
+    apiReceipt: { requestPath: receipt.requestPath, httpStatus: receipt.httpStatus, statusCode: result.code } };
 }
