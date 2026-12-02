@@ -4,6 +4,7 @@ import path from "path";
 import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
 import ptConfig from "../config/ptConfig";
 import { runPuppeteerTask } from "./puppeteerFile";
+import { getToutiaoPublishPage } from "./toutiaoPublishPage.js";
 import {
   isRemotePublishFile,
   resolvePublishFile,
@@ -142,7 +143,7 @@ async function runSingleFilePublishInner(
       bdText: String(v.description || "").trim(),
       creativeStatement: normalizeCreativeStatement(v.creativeStatement || ""),
     },
-    url: cfg.upload,
+    url: v.platform === "头条" ? getToutiaoPublishPage(v.publishOptions?.toutiaoContentType || "video").url : cfg.upload,
     show: v.show,
     mmCliSuppressWindow: false,
     publishMode: effectivePublishMode.publishMode,

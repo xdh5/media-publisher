@@ -13,12 +13,13 @@ import ptConfig from "../config/ptConfig";
 import { applyAccountProxyForTask } from "./proxyConfig.js";
 import { needsRealPublishSessionProbe, probeRealPublishSession } from "./publishSessionProbe.js";
 import { prepareBrowserAccountProfile } from "./browserAccountProfile.js";
+import { getToutiaoPublishPage } from "./toutiaoPublishPage.js";
 
 const puppeteer = addExtra(puppeteerCore);
 puppeteer.use(StealthPlugin());
 
 /** 只打开发布页验证会话，不上传文件、不提交作品、不清除登录凭证。 */
-export async function probeAccountSessions(accounts) {
+export async function probeAccountSessions(accounts, { contentType = "video" } = {}) {
   const browser = await pie.connect(app, puppeteer);
   try {
     return await Promise.all(accounts.map(async (account) => {
@@ -39,15 +40,16 @@ export async function probeAccountSessions(accounts) {
         const page = await pie.getPage(browser, win);
         await page.setUserAgent(ptConfig[account.pt].useragent);
         prepareBrowserAccountProfile(page, account.pt);
-        await page.goto(ptConfig[account.pt].upload, { waitUntil: "domcontentloaded", timeout: 30000 });
-        const result = await probeRealPublishSession(page, account.pt, 30000);
+        const targetUrl = account.pt === "头条" ? getToutiaoPublishPage(contentType).url : ptConfig[account.pt].upload;
+        await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+        const result = await probeRealPublishSession(page, account.pt, 30000, contentType);
         let screenshotPath = null;
         if (!result.ok && !result.loginRequired) {
           screenshotPath = path.join(os.tmpdir(), `media-publisher-probe-${randomUUID()}.png`);
           await page.screenshot({ path: screenshotPath });
         }
         const platformAccountId = account.pt === "哔哩哔哩" ? result.platformAccountId : undefined;
-        return { platformAccountId, loggedIn: result.ok ? true : result.loginRequired ? false : null,
+        return { platformAccountId, contentType, loggedIn: result.ok ? true : result.loginRequired ? false : null,
           displayName: result.displayName,
           checks: result.checks,
           status: result.ok ? "connected" : result.loginRequired ? "login_required" : "error",

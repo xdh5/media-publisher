@@ -27,8 +27,7 @@ export async function publishToutiaoArticle(page, data, window, event) {
       console.log("[头条文章保存请求记录失败]", error.message);
     }
   });
-  setPublishStage(page, "打开头条文章发布页");
-  await page.goto("https://mp.toutiao.com/profile_v4/graphic/publish", { waitUntil: "domcontentloaded" });
+  setPublishStage(page, "确认头条文章编辑器已通过预检");
   await page.waitForSelector('textarea[placeholder*="文章标题"]', { timeout: 0 });
   const assistantClose = await page.$(".ai-assistant-panel:not(.hidden-ai-assistant-panel) .close-btn");
   if (assistantClose) {

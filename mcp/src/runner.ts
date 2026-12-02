@@ -53,6 +53,10 @@ function tryParseJson(raw: string): unknown | null {
   } catch {
     /* continue */
   }
+  for (const line of cleaned.split(/\r?\n/).reverse()) {
+    if (!/^[\[{]/.test(line.trim())) continue;
+    try { return JSON.parse(line); } catch { /* 继续查找完整结果。 */ }
+  }
   const starts = [cleaned.indexOf('['), cleaned.indexOf('{')].filter((index) => index >= 0);
   if (starts.length === 0) return null;
   const slice = cleaned.slice(Math.min(...starts));
@@ -148,22 +152,34 @@ function executeMatrixPublish(
   const spawnArgs = command === "py"
     ? ["-3", "-m", "publishing", ...args]
     : ["-m", "publishing", ...args];
-  const timeoutMs = options?.timeoutMs ?? TIMEOUT_MS;
   const dir = matrixDir();
   const pythonDir = path.join(dir, "python");
   const currentPath = process.env.PYTHONPATH;
+  const child = spawn(command, spawnArgs, {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PYTHONUTF8: "1",
+      MEDIA_PUBLISHER_OWNER_PID: String(process.pid),
+      PYTHONPATH: currentPath ? `${pythonDir}${path.delimiter}${currentPath}` : pythonDir,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  return collectCliResult(child, options, args[0] === "publish");
+}
+
+/** 浏览器命令与发布共用进程结果解析。 */
+export function runBrowserCli(args: string[]): Promise<CliResult> {
+  return collectCliResult(spawnCli(args), { timeoutMs: 120_000 });
+}
+
+function collectCliResult(
+  child: ChildProcess,
+  options?: { stdin?: string; timeoutMs?: number; onProgress?: (text: string) => void },
+  waitIndefinitely = false,
+): Promise<CliResult> {
   return new Promise((resolve) => {
-    const child = spawn(command, spawnArgs, {
-      cwd: dir,
-      env: {
-        ...process.env,
-        PYTHONUTF8: "1",
-        MEDIA_PUBLISHER_OWNER_PID: String(process.pid),
-        PYTHONPATH: currentPath ? `${pythonDir}${path.delimiter}${currentPath}` : pythonDir,
-      },
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -179,19 +195,19 @@ function executeMatrixPublish(
         lastJson,
       });
     };
-    const timer = args[0] === "publish" ? undefined : setTimeout(() => {
+    const timer = waitIndefinitely ? undefined : setTimeout(() => {
       try {
         stopCliProcess(child);
       } catch {
-        /* ignore */
+        /* 进程可能已经结束。 */
       }
-      stderr += "\npublishing 超时";
+      stderr += "\nPublisher 命令执行超时";
       finish(1);
-    }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
+    }, options?.timeoutMs ?? TIMEOUT_MS);
+    child.stdout!.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
     });
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr!.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
       stderr += text;
       if (!options?.onProgress) return;
@@ -209,7 +225,7 @@ function executeMatrixPublish(
       finish(typeof code === "number" ? code : 1);
     });
     child.stdin?.on("error", (error: Error) => {
-      stderr += `\n发布请求写入失败：${error.message}`;
+      stderr += `\n命令输入写入失败：${error.message}`;
       stopCliProcess(child);
       finish(1);
     });

@@ -70,7 +70,7 @@ export async function runAccountsCli(options) {
   });
 
   const rows = [];
-  const probes = await probeAccountSessions(filtered);
+  const probes = await probeAccountSessions(filtered, { contentType: options.contentType });
   for (let index = 0; index < filtered.length; index += 1) {
     const a = filtered[index];
     const probe = probes[index];
@@ -91,7 +91,7 @@ export async function runAccountsCli(options) {
   }
 
   if (rows.length === 0) {
-    writeCliStdout("（无匹配账号）数据目录：" + getAccountsDir());
+    writeCliStdout("（无匹配账号）");
     return 0;
   }
 

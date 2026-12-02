@@ -78,7 +78,7 @@ Get-Content -Raw -Encoding utf8 ./accounts.json | python -m publishing configure
 
 账号组配置：`data/accounts.json`。官方凭据：`data/credentials.json` 或 `data/<账号组>/.env`。浏览器会话：`data/<账号组>/Partitions/`。
 
-抖音、快手、头条、B站、视频号在登录确认、预检和上传前均执行双重检查：监听客户端自身身份请求的响应内容，并检查真实发布页上传控件。两项都通过才允许上传；不主动重发身份接口，不使用 LLM 判断。视频号页面检查覆盖无界 Shadow DOM 和内容 iframe。
+抖音、快手、头条、B站、视频号在登录确认、预检和上传前均执行双重检查：监听客户端自身身份请求的响应内容，并检查真实发布页上传控件或编辑器。两项都通过才允许上传；不主动重发身份接口，不使用 LLM 判断。视频号页面检查覆盖无界 Shadow DOM 和内容 iframe。
 
 运行日志：`logs/`。超时截图和诊断：`logs/publish-stalls/`。
 
@@ -91,7 +91,7 @@ npm run build
 node dist/index.js
 ```
 
-工具：`configure_accounts`、`list_accounts`、`login`、`login_status`、`start_publish`、`start_cancel`、`poll_task`。宿主设置 `MEDIA_PUBLISHER_DIR` 和 `MEDIA_PUBLISHER_PYTHON`。
+工具：`configure_accounts`、`list_accounts`、`login`、`login_status`、`start_account_check`、`start_publish`、`start_cancel`、`poll_task`。宿主设置 `MEDIA_PUBLISHER_DIR` 和 `MEDIA_PUBLISHER_PYTHON`。
 
 ## 许可
 
@@ -100,3 +100,14 @@ YouTube Python 集成见 [公开接口](docs/python-youtube-api.md)。
 独立安装及发布参数检查见 [发布参数验收](docs/publish-parameter-verification.md)。
 
 感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia)。许可证：[GPL-2.0-only](LICENSE)。
+
+### 头条文章与微头条登录预检
+
+```bash
+media-publisher cli accounts --phone demo --platform tt --content-type article --json
+media-publisher cli accounts --phone demo --platform tt --content-type micro --json
+```
+
+MCP 调用 `start_account_check`，传入 `account_group`、`platform: "toutiao"` 和 `content_type: "article"` 或 `"micro"`，再用 `poll_task` 查询。`all_accounts_ready` 为真才表示本次账号全部通过；查看 `accounts` 中的身份响应和发布页检查详情可区分需要登录和检测异常。
+
+文章检查文章发布页的标题框与正文编辑器；微头条检查微头条发布页的正文编辑器。两者均要求客户端身份响应正常，不填写内容、不上传、不提交。实际发布使用同一套检查，预检失败时阻止上传。

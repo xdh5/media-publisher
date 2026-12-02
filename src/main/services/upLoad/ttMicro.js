@@ -40,8 +40,7 @@ export async function fillToutiaoMicro(page, manifest) {
 
 export async function publishToutiaoMicro(page, data, window, event) {
   const manifest = JSON.parse(fs.readFileSync(data.publishOptions.toutiaoManifestPath, "utf8"));
-  setPublishStage(page, "打开微头条发布页");
-  await page.goto("https://mp.toutiao.com/profile_v4/weitoutiao/publish", { waitUntil: "domcontentloaded" });
+  setPublishStage(page, "确认微头条编辑器已通过预检");
   await fillToutiaoMicro(page, manifest);
   setPublishStage(page, "提交微头条发布");
   await submitToutiaoContent(page, data, "micro", () => clickToutiaoText(page, "发布"));

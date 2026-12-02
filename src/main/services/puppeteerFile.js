@@ -359,8 +359,8 @@ async function doUpload(data, transport, queueDone) {
       }
 
       setPublishStage(page, "打开平台发布页");
+      prepareBrowserAccountProfile(page, data.pt);
       if (data.pt.indexOf("视频") !== -1) {
-        prepareBrowserAccountProfile(page, data.pt);
         await page.goto(data.url, {
           waitUntil: "domcontentloaded",
           timeout: 0,
@@ -432,7 +432,8 @@ async function doUpload(data, transport, queueDone) {
               const sessionProbe = await probeRealPublishSession(
                 page,
                 data.pt,
-                0
+                30000,
+                data.publishOptions?.toutiaoContentType || "video"
               );
               if (!sessionProbe.ok) {
                 const supportsQrLogin =

@@ -15,6 +15,8 @@ import {
   type McpContent,
 } from "./tools/login.js";
 
+import { startAccountCheckTool, handleStartAccountCheck } from "./tools/accountSessionCheck.js";
+
 const server = new Server(
   { name: "media-publisher", version: "0.2.0" },
   { capabilities: { tools: {} } },
@@ -27,6 +29,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       configureAccountsTool,
       loginTool,
       loginStatusTool,
+      startAccountCheckTool,
       startPublishTool,
       startCancelTool,
       pollTaskTool,
@@ -51,6 +54,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         break;
       case "login_status":
         content = await handleLoginStatus(args);
+        break;
+      case "start_account_check":
+        content = [{ type: "text", text: await handleStartAccountCheck(args) }];
         break;
       case "start_publish":
         content = [{ type: "text", text: await handleStartPublish(args) }];
