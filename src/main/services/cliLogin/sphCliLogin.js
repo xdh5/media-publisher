@@ -25,7 +25,8 @@ import {
   normalizeSphPartition,
 } from "./sphSessionUtil.js";
 import { applyAccountProxyForTask } from "../proxyConfig.js";
-import { readWechatAccountProfile } from "../wechatAccountProfile.js";
+import { probeRealPublishSession } from "../publishSessionProbe.js";
+import { prepareBrowserAccountProfile } from "../browserAccountProfile.js";
 import {
   CLI_LOGIN_QR_FIRST_DELAY_MS,
   CLI_LOGIN_QR_REFRESH_MS,
@@ -388,14 +389,15 @@ export async function runSphCliLogin({
             {
               verifying = true;
               try {
+                prepareBrowserAccountProfile(piePage, "视频号");
                 await piePage.goto(cfg.upload, { waitUntil: "domcontentloaded", timeout: 30000 });
-                const profile = await readWechatAccountProfile(piePage);
+                const profile = await probeRealPublishSession(piePage, "视频号");
                 if (!profile.ok) {
                   throw new Error(profile.reason);
                 }
                 await finish(0, {
                   clearTerminal: true,
-                  log: `视频号登录成功，个人信息接口验证通过，当前昵称：${profile.displayName}。`,
+                  log: `视频号登录成功，身份接口和发布页均验证通过，当前昵称：${profile.displayName}。`,
                 });
               } catch (error) {
                 console.error("视频号真实发布页验证未通过:", error.message);

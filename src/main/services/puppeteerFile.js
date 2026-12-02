@@ -5,6 +5,7 @@ import puppeteerCore from "puppeteer-core";
 import { addExtra } from "puppeteer-extra";
 import pie from "puppeteer-in-electron";
 import Type from "./Type";
+import { prepareBrowserAccountProfile } from "./browserAccountProfile.js";
 import { prepareElectronPublishPage } from "./electronPublishPage.js";
 import { initializePublishProgress, setPublishStage, getPublishProgress } from "./publishStage.js";
 import { saveStalledPublishDiagnostics } from "./publishDiagnostics.js";
@@ -359,6 +360,7 @@ async function doUpload(data, transport, queueDone) {
 
       setPublishStage(page, "打开平台发布页");
       if (data.pt.indexOf("视频") !== -1) {
+        prepareBrowserAccountProfile(page, data.pt);
         await page.goto(data.url, {
           waitUntil: "domcontentloaded",
           timeout: 0,
@@ -426,7 +428,7 @@ async function doUpload(data, transport, queueDone) {
           const currentUrl = page.url();
           if (isExpectedPublishUrl(data, currentUrl)) {
             if (needsRealPublishSessionProbe(data.pt)) {
-              setPublishStage(page, "核验真实发布页登录状态");
+              setPublishStage(page, "核验身份接口和真实发布页");
               const sessionProbe = await probeRealPublishSession(
                 page,
                 data.pt,
@@ -447,6 +449,7 @@ async function doUpload(data, transport, queueDone) {
                   currentUrl: sessionProbe.currentUrl || currentUrl,
                   message,
                   realSessionProbe: true,
+                  checks: sessionProbe.checks,
                   needsAttention: true,
                   supportsQrLogin,
 

@@ -5,6 +5,7 @@ import pie from 'puppeteer-in-electron';
 import puppeteer from 'puppeteer-core';
 import ptConfig from '../../config/ptConfig';
 import { probeRealPublishSession } from '../publishSessionProbe.js';
+import { prepareBrowserAccountProfile } from '../browserAccountProfile.js';
 
 export const BILIBILI_LOGIN_QR_XPATH = "//img[@alt='Scan me!']";
 export const BILIBILI_REALNAME_QR_XPATH = "//div[contains(@class,'realname-qrcode-img')]/canvas";
@@ -18,6 +19,7 @@ export async function runBilibiliCliLogin({ partition, show, timeoutMs, saveQrPn
   try {
     if (ptConfig.哔哩哔哩.useragent) win.webContents.setUserAgent(ptConfig.哔哩哔哩.useragent);
     page = await pie.getPage(browser, win);
+    prepareBrowserAccountProfile(page, '哔哩哔哩');
     await page.goto(ptConfig.哔哩哔哩.upload, { waitUntil: 'domcontentloaded', timeout: 30000 });
     console.log('B站登录预检页：' + page.url());
     const initial = await probeRealPublishSession(page, '哔哩哔哩', 10000);
@@ -32,9 +34,10 @@ export async function runBilibiliCliLogin({ partition, show, timeoutMs, saveQrPn
     while (Date.now() < deadline && !win.isDestroyed()) {
       try {
       if (!page.url().includes('passport.bilibili.com')) {
+        prepareBrowserAccountProfile(page, '哔哩哔哩');
         await page.goto(ptConfig.哔哩哔哩.upload, { waitUntil: 'domcontentloaded' });
         const state = await probeRealPublishSession(page, '哔哩哔哩', 10000);
-        if (state.ok) { await store.cookies.flushStore(); store.flushStorageData(); const identity = (await store.cookies.get({ domain: '.bilibili.com' })).find(e => e.name === 'DedeUserID')?.value; console.log('B站扫码登录成功，真实投稿页已核实，UID=' + identity); if (saveQrPngPath) fs.writeFileSync(saveQrPngPath + '.account.json', JSON.stringify({ uid: identity, partition, verified_at: new Date().toISOString() })); return 0; }
+        if (state.ok) { await store.cookies.flushStore(); store.flushStorageData(); const identity = state.platformAccountId; console.log('B站扫码登录成功，身份接口和投稿页均已核实，UID=' + identity); if (saveQrPngPath) fs.writeFileSync(saveQrPngPath + '.account.json', JSON.stringify({ uid: identity, partition, verified_at: new Date().toISOString() })); return 0; }
         if (!state.loginRequired) throw new Error(state.reason);
       }
       const [refresh] = await page.$x("//*[not(*) and normalize-space(.)='点击刷新']");

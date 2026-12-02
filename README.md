@@ -77,7 +77,7 @@ Get-Content -Raw -Encoding utf8 ./accounts.json | python -m publishing configure
 
 账号组配置：`data/accounts.json`。官方凭据：`data/credentials.json` 或 `data/<账号组>/.env`。浏览器会话：`data/<账号组>/Partitions/`。
 
-视频号登录、预检和上传前通过个人信息接口判断登录状态。
+抖音、快手、头条、B站、视频号在登录确认、预检和上传前均执行双重检查：监听客户端自身身份请求的响应内容，并检查真实发布页上传控件。两项都通过才允许上传；不主动重发身份接口，不使用 LLM 判断。视频号页面检查覆盖无界 Shadow DOM 和内容 iframe。
 
 运行日志：`logs/`。超时截图和诊断：`logs/publish-stalls/`。
 

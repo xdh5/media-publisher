@@ -81,7 +81,7 @@ media-publisher cli accounts --phone demo --official --json
 
 | 参数 | 说明 |
 | --- | --- |
-| -p、--platform | 平台码，浏览器扫码支持 dy、sph、ks、tt、xhs、blbl |
+| -p、--platform | 平台码，浏览器扫码支持 dy、sph、ks、tt、blbl |
 | --phone | 账号组 |
 | --partition | 完整浏览器分区，仍须提供账号组 |
 | --show、--hide | 请求显示或隐藏窗口，实际行为由平台决定 |
@@ -96,6 +96,8 @@ media-publisher cli accounts --phone demo --official --json
 | -h、--help | 帮助 |
 
 accounts 参数：`--phone`、`-p/--platform`、`--platforms`（逗号分隔）、`--official`、`--logged-in`、`--logged-out`、`--json`、`-h/--help`。platforms 与 platform、official 互斥；logged-in 与 logged-out 互斥。
+
+五个浏览器平台同时检查客户端身份响应与发布页。`checks.identity`、`checks.publishPage` 分别返回两项结果。身份判断读取业务状态及用户字段，不仅看 HTTP 状态码；缺失响应、解析失败和页面异常不会作为已登录放行。身份有效但页面异常时报告检查异常，不要求重复登录。
 
 ## 浏览器视频
 

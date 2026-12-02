@@ -12,6 +12,7 @@ import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import ptConfig from "../config/ptConfig";
 import { applyAccountProxyForTask } from "./proxyConfig.js";
 import { needsRealPublishSessionProbe, probeRealPublishSession } from "./publishSessionProbe.js";
+import { prepareBrowserAccountProfile } from "./browserAccountProfile.js";
 
 const puppeteer = addExtra(puppeteerCore);
 puppeteer.use(StealthPlugin());
@@ -37,6 +38,7 @@ export async function probeAccountSessions(accounts) {
         });
         const page = await pie.getPage(browser, win);
         await page.setUserAgent(ptConfig[account.pt].useragent);
+        prepareBrowserAccountProfile(page, account.pt);
         await page.goto(ptConfig[account.pt].upload, { waitUntil: "domcontentloaded", timeout: 30000 });
         const result = await probeRealPublishSession(page, account.pt, 30000);
         let screenshotPath = null;
@@ -44,10 +46,10 @@ export async function probeAccountSessions(accounts) {
           screenshotPath = path.join(os.tmpdir(), `media-publisher-probe-${randomUUID()}.png`);
           await page.screenshot({ path: screenshotPath });
         }
-        const platformAccountId = result.ok && account.pt === '哔哩哔哩'
-          ? (await page.cookies('https://www.bilibili.com')).find(row => row.name === 'DedeUserID')?.value : undefined;
+        const platformAccountId = account.pt === "哔哩哔哩" ? result.platformAccountId : undefined;
         return { platformAccountId, loggedIn: result.ok ? true : result.loginRequired ? false : null,
           displayName: result.displayName,
+          checks: result.checks,
           status: result.ok ? "connected" : result.loginRequired ? "login_required" : "error",
           loginRequired: result.loginRequired === true, realSessionProbe: true,
           checkedAt: new Date().toISOString(), reason: result.reason, currentUrl: result.currentUrl, screenshotPath,
