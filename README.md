@@ -101,13 +101,43 @@ YouTube Python 集成见 [公开接口](docs/python-youtube-api.md)。
 
 感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia)。许可证：[GPL-2.0-only](LICENSE)。
 
-### 头条文章与微头条登录预检
+### 头条的三个独立发布目标
+
+| 发布目标 platform | 内容参数 | 官方预约 |
+| --- | --- | --- |
+| `toutiao` | 视频：`file`、`title`、`description`、`tags` 等 | 支持 |
+| `toutiao_article` | 文章：`article_path`、`output_dir`、`quote_ai`、`first_publish`、`sync_micro` | 支持 |
+| `toutiao_micro` | 微头条：`text`、`image_path`、`output_dir`、`quote_ai` | 不支持 |
+
+三个目标共用头条会话分区，各自检查真实发布页。参数按目标独立校验，文章和微头条不接收视频参数；无需 `content_type` 或 `request_path`。
+
+MCP `start_account_check` 传 `account_group` 和上述任一 `platform`，再用 `poll_task` 查询。`all_accounts_ready` 为真才表示本次账号全部通过。
 
 ```bash
-media-publisher cli accounts --phone demo --platform tt --content-type article --json
-media-publisher cli accounts --phone demo --platform tt --content-type micro --json
+media-publisher cli accounts --phone demo --platform toutiao --json
+media-publisher cli accounts --phone demo --platform toutiao_article --json
+media-publisher cli accounts --phone demo --platform toutiao_micro --json
 ```
 
-MCP 调用 `start_account_check`，传入 `account_group`、`platform: "toutiao"` 和 `content_type: "article"` 或 `"micro"`，再用 `poll_task` 查询。`all_accounts_ready` 为真才表示本次账号全部通过；查看 `accounts` 中的身份响应和发布页检查详情可区分需要登录和检测异常。
+文章检查标题框和正文编辑器；微头条检查正文编辑器。两者均要求监听到正常的客户端身份响应。预检不填写、不上传、不提交，实际发布执行同样检查。
 
-文章检查文章发布页的标题框与正文编辑器；微头条检查微头条发布页的正文编辑器。两者均要求客户端身份响应正常，不填写内容、不上传、不提交。实际发布使用同一套检查，预检失败时阻止上传。
+`start_publish` 同类批次使用 `platforms` 加 `items`；不同目标混合发布使用 `targets`，每项带自己的 `platform` 和对应参数。两种形式二选一。
+
+```json
+{
+  "account_group": "demo",
+  "publish_mode": "immediate",
+  "publish_at": "now",
+  "targets": [
+    {"platform": "toutiao", "file": "C:/素材/视频.mp4", "title": "视频标题"},
+    {"platform": "toutiao_article", "article_path": "C:/素材/文章.json", "output_dir": "C:/回执/文章", "quote_ai": true, "first_publish": true, "sync_micro": false},
+    {"platform": "toutiao_micro", "text": "微头条正文 #话题#", "image_path": "C:/素材/配图.png", "output_dir": "C:/回执/微头条", "quote_ai": true}
+  ]
+}
+```
+
+文章文件包含完整标题和段落，段落图片路径相对于该文件；文章不使用封面，正文插图可选。微头条正文包含所需话题，执行器只上传指定的一张图片。
+
+```json
+{"title": "文章标题", "paragraphs": [{"text": "第一段正文", "image": "插图.png"}, {"text": "第二段正文"}]}
+```

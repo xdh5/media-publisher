@@ -42,6 +42,7 @@ async function confirmScheduledToutiaoArticle(page, data, action) {
 }
 
 export async function uploadToutiaoImages(page, label, count, action) {
+  if (count === 0) return action();
   const images = [];
   await runWithPublishResponse(page, label, async response => {
     const url = new URL(response.url());

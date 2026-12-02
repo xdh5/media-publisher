@@ -1,6 +1,7 @@
 "use strict";
 
 import path from "path";
+import { resolveBrowserPublishTarget } from "../../shared/browserPublishTargets.js";
 import os from "os";
 import { randomUUID } from "crypto";
 
@@ -19,11 +20,13 @@ const puppeteer = addExtra(puppeteerCore);
 puppeteer.use(StealthPlugin());
 
 /** 只打开发布页验证会话，不上传文件、不提交作品、不清除登录凭证。 */
-export async function probeAccountSessions(accounts, { contentType = "video" } = {}) {
+export async function probeAccountSessions(accounts) {
   const browser = await pie.connect(app, puppeteer);
   try {
     return await Promise.all(accounts.map(async (account) => {
       const checkedAt = new Date().toISOString();
+      const target = resolveBrowserPublishTarget(account.publishTarget || account.pt);
+      const contentType = target.pageType;
       if (!needsRealPublishSessionProbe(account.pt)) {
         return { loggedIn: null, status: "unknown", loginRequired: false,
           realSessionProbe: false, checkedAt, reason: "当前平台未提供真实发布页检测" };
@@ -49,7 +52,7 @@ export async function probeAccountSessions(accounts, { contentType = "video" } =
           await page.screenshot({ path: screenshotPath });
         }
         const platformAccountId = account.pt === "哔哩哔哩" ? result.platformAccountId : undefined;
-        return { platformAccountId, contentType, loggedIn: result.ok ? true : result.loginRequired ? false : null,
+        return { platformAccountId, platform: target.code, loggedIn: result.ok ? true : result.loginRequired ? false : null,
           displayName: result.displayName,
           checks: result.checks,
           status: result.ok ? "connected" : result.loginRequired ? "login_required" : "error",

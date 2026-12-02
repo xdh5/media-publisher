@@ -81,7 +81,7 @@ def _browser_accounts(group: str) -> list[dict]:
             continue
         if spec.connector != "browser":
             continue
-        accounts.append({
+        account = {
             "platform": spec.code,
             "label": spec.label,
             "connector": "browser",
@@ -91,7 +91,11 @@ def _browser_accounts(group: str) -> list[dict]:
             "platform_account_id": group,
             "display_name": group,
             "partition": f"persist:{group}{spec.partition_name}",
-        })
+        }
+        accounts.append(account)
+        if spec.code == "toutiao":
+            for target in ("toutiao_article", "toutiao_micro"):
+                accounts.append({**account, "platform": target, "label": resolve_platform(target).label})
     return accounts
 
 

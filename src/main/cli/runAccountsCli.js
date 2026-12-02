@@ -1,6 +1,7 @@
 "use strict";
 
 import path from "path";
+import { resolveBrowserPublishTarget } from "../../shared/browserPublishTargets.js";
 import fs from "fs";
 import { app } from "electron";
 import { writeCliJson, writeCliStdout } from "./cliStdout";
@@ -54,23 +55,22 @@ export async function runAccountsCli(options) {
     writeCliJson(filtered);
     return 0;
   }
-  const accounts = readAccounts();
+  const savedAccounts = readAccounts();
   const platforms = options.platforms || (options.platform ? [options.platform] : null);
-  if (options.phone && platforms) {
-    for (const pt of platforms) {
-      if (!accounts.some((account) => account.phone === options.phone && account.pt === pt)) {
-        accounts.push({ phone: options.phone, pt, partition: `persist:${options.phone}${pt}` });
-      }
-    }
-  }
-  const filtered = accounts.filter(a => {
-    if (platforms && !platforms.includes(a.pt)) return false;
-    if (options.phone && String(a.phone) !== String(options.phone)) return false;
-    return true;
-  });
+  const selectedTargets = platforms?.map(resolveBrowserPublishTarget);
+  const accounts = selectedTargets
+    ? selectedTargets.flatMap(target => {
+      const matches = savedAccounts.filter(account => account.pt === target.platform && (!options.phone || account.phone === options.phone));
+      if (!matches.length && options.phone) matches.push({ phone: options.phone, pt: target.platform, partition: `persist:${options.phone}${target.platform}` });
+      return matches.map(account => ({ ...account, publishTarget: target.code }));
+    })
+    : savedAccounts.flatMap(account => account.pt === "头条"
+      ? ["toutiao", "toutiao_article", "toutiao_micro"].map(publishTarget => ({ ...account, publishTarget }))
+      : [account]);
+  const filtered = accounts.filter(account => !options.phone || String(account.phone) === String(options.phone));
 
   const rows = [];
-  const probes = await probeAccountSessions(filtered, { contentType: options.contentType });
+  const probes = await probeAccountSessions(filtered);
   for (let index = 0; index < filtered.length; index += 1) {
     const a = filtered[index];
     const probe = probes[index];
@@ -98,7 +98,7 @@ export async function runAccountsCli(options) {
   const header = ["账号", "平台", "登录态", "检查时间", "说明"];
   const lines = rows.map(r => [
     String(r.phone),
-    r.pt,
+    r.platform || r.pt,
     r.loggedIn === true ? "已验证" : r.loginRequired ? "需要登录" : "检测失败",
     r.checkedAt || "-",
     [r.reason, r.loginUrl].filter(Boolean).join(" ") || "-",

@@ -96,12 +96,6 @@ class PublishParametersTest(unittest.TestCase):
                 self.assertEqual(self.run_batch(request)["status"], "failed")
                 call.assert_not_called()
 
-    def test_toutiao_article_and_micro(self):
-        for kind in ("article", "micro"):
-            with self.subTest(kind=kind), patch("publishing.batch.run_browser_publish", return_value={"status": True}) as call:
-                self.assertEqual(self.run_batch(self.request("toutiao", content_type=kind, request_path="请求.json"))["status"], "success")
-                self.assertEqual(call.call_args.args[0], [f"publish-toutiao-{kind}", "--phone", "demo", "--file", "请求.json"])
-
     def test_official_parameters(self):
         options = {"privacy_status": "private", "category_id": "27", "language": "zh", "made_for_kids": False}
         for platform in ("youtube", "tiktok", "instagram", "facebook"):

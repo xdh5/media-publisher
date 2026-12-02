@@ -229,7 +229,9 @@ Get-Content -Raw -Encoding utf8 ./request.json | python -m publishing publish
 | publish_at_by_platform | 按平台覆盖时间：now 或带时区 ISO 时间 |
 | targets | 可代替 platforms + items，逐条指定 platform |
 | title、account_key | 标题、指定账号 |
-| content_type、request_path | video / article / micro；文章和微头条传请求 JSON 路径 |
+| platform | 头条视频 `toutiao`、文章 `toutiao_article`、微头条 `toutiao_micro`，与抖音、B站并列 |
+| article_path、quote_ai、first_publish、sync_micro、output_dir | 文章专用：正文 JSON、引用 AI、首发、同步微头条及回执目录；标题包含在正文文件中 |
+| text、image_path、quote_ai、output_dir | 微头条专用：完整正文、一张配图、引用 AI 及回执目录；不接收视频参数 |
 | file、video_url | 本地视频、公网视频地址 |
 | description、tags、bt2 | 描述、标签、短标题 |
 | thumbnail_path、portrait_thumbnail_path、widescreen_thumbnail_path | 封面路径 |

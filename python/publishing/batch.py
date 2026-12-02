@@ -1,4 +1,4 @@
-"""把多条视频发到一个账号组的多个平台。"""
+"""按发布目标执行视频、头条文章和微头条。"""
 
 from __future__ import annotations
 
@@ -7,20 +7,25 @@ from .platforms import PlatformSpec, PublishError, resolve_platform
 from .runner import run_browser_publish
 from .official import publish_official_video
 from .schedule import resolve_timings
+from .toutiao import normalize_text_publication, publish_text_publication
 
 def _text(value: object) -> str:
     return str(value or "").strip()
 
 def _target_from_item(item: dict, platform: str) -> dict:
     if not isinstance(item, dict):
-        raise PublishError("视频条目必须是对象")
+        raise PublishError("发布条目必须是对象")
+    if "content_type" in item or "request_path" in item:
+        raise PublishError("请使用 toutiao、toutiao_article、toutiao_micro 发布目标及各自的参数")
+    if platform in {"toutiao_article", "toutiao_micro"}:
+        return normalize_text_publication(item, platform)
+    if any(field in item for field in ("article_path", "text", "image_path", "quote_ai", "first_publish", "sync_micro")):
+        raise PublishError("文章与微头条参数不能用于视频发布目标")
     title = _text(item.get("title"))
     if not title:
         raise PublishError("视频缺少 title")
     return {
         "platform": platform,
-        "content_type": _text(item.get("content_type") or "video"),
-        "request_path": _text(item.get("request_path")),
         "account_key": _text(item.get("account_key")),
         "title": title,
         "description": _text(item.get("description")),
@@ -49,6 +54,8 @@ def expand_request(request: dict) -> list[dict]:
     if not isinstance(request, dict):
         raise PublishError("发布请求必须是对象")
     raw_targets = request.get("targets")
+    if raw_targets is not None and ("platforms" in request or "items" in request):
+        raise PublishError("targets 与 platforms/items 不能同时使用")
     if raw_targets is not None:
         if not isinstance(raw_targets, list) or not raw_targets:
             raise PublishError("targets 至少要有一条")
@@ -63,7 +70,7 @@ def expand_request(request: dict) -> list[dict]:
     if not isinstance(platforms, list) or not platforms:
         raise PublishError("platforms 至少要指定一个平台")
     if not isinstance(items, list) or not items:
-        raise PublishError("items 至少要有一条视频")
+        raise PublishError("items 至少要有一条内容")
     specs = []
     for name in platforms:
         spec = resolve_platform(name)
@@ -76,11 +83,7 @@ def expand_request(request: dict) -> list[dict]:
     return targets
 
 def _check_target(target: dict, spec: PlatformSpec) -> None:
-    if target["content_type"] not in {"video", "article", "micro"}:
-        raise PublishError("content_type 必须为 video、article 或 micro")
-    if target["content_type"] != "video":
-        if spec.code != "toutiao" or not target["request_path"]:
-            raise PublishError("文章和微头条须指定 toutiao 平台及 request_path")
+    if spec.code in {"toutiao_article", "toutiao_micro"}:
         return
     if spec.code == "youtube":
         for field in ("privacy_status", "category_id", "language", "made_for_kids"):
@@ -100,16 +103,8 @@ def _publish_browser(target: dict, account: dict, spec: PlatformSpec, timing: di
         raise PublishError("B站不支持智能章节")
     if target["draft"] and timing["publish_mode"] == "scheduled":
         raise PublishError(f"{spec.label}预约发布不能同时保存草稿")
-    if target["content_type"] != "video":
-        arguments = [f"publish-toutiao-{target['content_type']}", "--phone", account["account_group"], "--file", target["request_path"]]
-        if timing["cli_publish_at"]:
-            arguments.extend(["--publish-at", timing["cli_publish_at"]])
-        result = run_browser_publish(arguments)
-        if result.get("status") is not True:
-            raise PublishError(result.get("message") or "头条发布未成功")
-        if timing["publish_mode"] == "scheduled" and result.get("officialScheduled") is not True:
-            raise PublishError("头条未确认官方预约成功")
-        return result
+    if spec.code in {"toutiao_article", "toutiao_micro"}:
+        return publish_text_publication(target, account, spec, timing)
     arguments = [
         "publish", "-p", spec.cli,
         "-f", target["file"],

@@ -17,7 +17,9 @@ class PlatformSpec:
 _PLATFORMS = (
     PlatformSpec("douyin", "dy", "抖音", "browser", "browser_official", "抖音", True),
     PlatformSpec("kuaishou", "ks", "快手", "browser", "browser_official", "快手", True),
-    PlatformSpec("toutiao", "tt", "头条", "browser", "browser_official", "头条", True),
+    PlatformSpec("toutiao", "tt", "头条视频", "browser", "browser_official", "头条", True),
+    PlatformSpec("toutiao_article", "tt", "头条文章", "browser", "browser_official", "头条", True),
+    PlatformSpec("toutiao_micro", "tt", "微头条", "browser", "unsupported", "头条", True),
     PlatformSpec("wechat_channels", "sph", "视频号", "browser", "browser_official", "视频号", True),
     PlatformSpec("bilibili", "blbl", "哔哩哔哩", "browser", "browser_official", "哔哩哔哩", True),
     PlatformSpec("youtube", "youtube", "YouTube", "official", "api_official", "", False),
@@ -28,9 +30,12 @@ _PLATFORMS = (
 
 _ALIASES: dict[str, PlatformSpec] = {}
 for _spec in _PLATFORMS:
-    for _alias in (_spec.code, _spec.cli, _spec.label, _spec.partition_name):
+    for _alias in (_spec.code, _spec.label):
         if _alias:
             _ALIASES[_alias.casefold()] = _spec
+    if _spec.cli not in _ALIASES:
+        _ALIASES[_spec.cli] = _spec
+_ALIASES["头条"] = _ALIASES["toutiao"]
 _ALIASES["yt"] = _ALIASES["youtube"]
 _ALIASES["ytb"] = _ALIASES["youtube"]
 _ALIASES["tk"] = _ALIASES["tiktok"]
