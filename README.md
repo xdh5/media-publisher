@@ -14,6 +14,8 @@ python -m pip install ./python
 
 源码运行时，将下文 `media-publisher` 替换为 `npx electron .`。
 
+YouTube 首次登录先完成 [Google OAuth 客户端配置](python/platform_api/youtube/google-oauth-client.md)。
+
 ## CLI 命令
 
 | 命令 | 功能 |
