@@ -28,7 +28,6 @@ export async function runCliMain(argv = process.argv) {
     console.error("  cli publish --help");
     console.error("  cli login --help");
     console.error("  cli accounts --help");
-    console.error("  cli douyin-creator-works --phone <账号组> <接口配置>");
     return 2;
   }
 
@@ -46,22 +45,6 @@ export async function runCliMain(argv = process.argv) {
     writeCliJson({ ...result, status: result.exitCode === 0, resultStatus: result.status,
       ...(typeof result.outcome === 'object' ? result.outcome : {}) });
     return result.exitCode;
-  }
-
-  if (cmd === "douyin-creator-works") {
-    const [, flag, phone, endpoints] = sub;
-    if (flag !== "--phone" || !phone || !endpoints) {
-      console.error("用法：cli douyin-creator-works --phone <账号组> <接口配置>");
-      return 2;
-    }
-    const { readDouyinCreatorWorks } = await import("../services/douyinCreatorWorks.js");
-    try {
-      writeCliJson(await readDouyinCreatorWorks(phone, JSON.parse(endpoints)));
-      return 0;
-    } catch (error) {
-      writeCliJson({ message: error.message });
-      return 3;
-    }
   }
 
   if (cmd === "login") {

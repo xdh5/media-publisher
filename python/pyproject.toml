@@ -9,6 +9,7 @@ description = "媒体发布的官方接口与批次执行适配"
 license = "GPL-2.0-only"
 requires-python = ">=3.10"
 dependencies = [
+    "tzdata>=2024.1",
     "requests>=2.31",
     "python-dotenv>=1.0",
     "google-api-python-client>=2.140",

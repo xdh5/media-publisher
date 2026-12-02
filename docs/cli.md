@@ -236,12 +236,6 @@ Get-Content -Raw -Encoding utf8 ./request.json | python -m publishing publish
 
 ## 其他 CLI
 
-```text
-media-publisher cli douyin-creator-works --phone <账号组> <接口配置JSON>
-```
-
-接口配置字段：listPath、metricsPath、listParams（含 max_cursor）、metricsFields、metricsHeaders。返回 works、metrics。
-
 ```powershell
 python -m platform_api.oauth --client-secret ./client_secret.json --output ./token.json
 python -m platform_api.oauth --inspect-token ./token.json

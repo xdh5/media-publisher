@@ -24,7 +24,6 @@ python -m pip install ./python
 | `media-publisher cli publish-toutiao-video` | 头条视频 |
 | `media-publisher cli publish-toutiao-article` | 头条文章 |
 | `media-publisher cli publish-toutiao-micro` | 微头条 |
-| `media-publisher cli douyin-creator-works` | 抖音作品及指标 |
 | `python -m publishing configure-accounts` | 保存账号配置，JSON 从标准输入读取 |
 | `python -m publishing groups` | 列出账号组 |
 | `python -m publishing accounts` | 查询组内账号 |
@@ -78,5 +77,7 @@ node dist/index.js
 工具：`configure_accounts`、`list_accounts`、`login`、`login_status`、`start_publish`、`poll_task`。宿主设置 `MEDIA_PUBLISHER_DIR` 和 `MEDIA_PUBLISHER_PYTHON`。
 
 ## 许可
+
+独立安装及发布参数检查见 [发布参数验收](docs/publish-parameter-verification.md)。
 
 感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia) 和 [social-auto-upload](https://github.com/dreammis/social-auto-upload)。许可证：[GPL-2.0-only](LICENSE)。
