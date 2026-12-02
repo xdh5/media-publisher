@@ -79,7 +79,7 @@ export const startPublishTool: Tool = {
 
 export const pollTaskTool: Tool = {
   name: "poll_task",
-  description: "轮询 start_publish 返回的任务。done=true 后看 status、result 或 error。",
+  description: "轮询 start_publish 或 start_cancel 返回的任务。done=true 后看 status、result 或 error。",
   inputSchema: {
     type: "object",
     properties: {

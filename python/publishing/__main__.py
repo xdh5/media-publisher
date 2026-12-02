@@ -32,6 +32,7 @@ def main() -> None:
     platform = sub.add_parser("platform")
     platform.add_argument("name")
     sub.add_parser("publish")
+    sub.add_parser("cancel")
     sub.add_parser("configure-accounts")
     args = parser.parse_args()
     try:
@@ -51,7 +52,11 @@ def main() -> None:
             })
             return
         request = json.load(sys.stdin)
-        _dump(publish_batch(request, progress=_progress))
+        if args.command == "cancel":
+            from .cancellations import cancel_batch
+            _dump(cancel_batch(request, progress=_progress))
+        else:
+            _dump(publish_batch(request, progress=_progress))
     except PublishError as exc:
         _dump({"error": str(exc)})
         sys.exit(2)

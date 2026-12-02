@@ -59,9 +59,25 @@ cd mcp && npm install && npm run build
 | `login` | 为账号组扫码，或打开海外平台的系统浏览器授权 |
 | `login_status` | 查询扫码或授权结果 |
 | `start_publish` | 按账号组把多条视频一次发到多个平台，立即返回任务 |
+| `start_cancel` | 取消 YouTube、TikTok、Instagram、Facebook 指定作品的预约，立即返回任务 |
 | `poll_task` | 轮询发布任务 |
 
 账号组来自 Publisher 的 `data/accounts.json` 和 `data/<账号组>`。浏览器会话保存在 `Partitions`，海外平台使用账号对应的官方凭据。发布参数和预约由 `python -m publishing` 统一执行，官方适配器位于 `python/platform_api`。
+
+### start_cancel
+
+支持 YouTube、TikTok、Instagram、Facebook。传 `account_group` 和非空 `items`，每项含 `platform`、`external_id`，同平台多账号时指定 `account_key`。`external_id` 使用发布回执中的 YouTube `video_id` 或 Zernio `post_id`。
+
+```json
+{
+  "account_group": "demo",
+  "items": [{"platform": "youtube", "external_id": "abcdefghijk", "publish_date": "2026-12-05"}]
+}
+```
+
+`publish_date` 可选，按北京时间核对实际预约日期，不一致时拒绝取消。返回 `task_path`，用 `poll_task` 查询；完成后检查 `result.status`、`cancelled` 和 `failed`。部分失败时只重试失败项。
+
+YouTube 取消定时公开并保留私密视频；Zernio 删除预约帖子。先核实账号归属，拒绝删除包含未选账号的合并帖子，平台回读确认后才返回成功。已经公开的作品不能按预约取消。Publisher 不读取或清理调用方的业务数据库回执。
 
 ### list_accounts
 

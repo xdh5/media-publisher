@@ -45,6 +45,7 @@ YouTube 首次登录先完成 [Google OAuth 客户端配置](python/platform_api
 | `python -m publishing accounts` | 查询组内账号 |
 | `python -m publishing platform <平台>` | 查询平台能力 |
 | `python -m publishing publish` | JSON 批次发布，从标准输入读取 |
+| `python -m publishing cancel` | JSON 批次取消预约，从标准输入读取 |
 | `python -m platform_api.cli accounts --group <组>` | 查询官方接口账号 |
 | `python -m platform_api.cli publish` | 官方接口发布 |
 | `python -m platform_api.oauth` | YouTube 授权辅助 |
@@ -90,7 +91,7 @@ npm run build
 node dist/index.js
 ```
 
-工具：`configure_accounts`、`list_accounts`、`login`、`login_status`、`start_publish`、`poll_task`。宿主设置 `MEDIA_PUBLISHER_DIR` 和 `MEDIA_PUBLISHER_PYTHON`。
+工具：`configure_accounts`、`list_accounts`、`login`、`login_status`、`start_publish`、`start_cancel`、`poll_task`。宿主设置 `MEDIA_PUBLISHER_DIR` 和 `MEDIA_PUBLISHER_PYTHON`。
 
 ## 许可
 

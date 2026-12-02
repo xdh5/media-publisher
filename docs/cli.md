@@ -70,6 +70,16 @@ python -m publishing platform douyin
 
 configure-accounts 完整替换账号目录。
 
+## 取消预约
+
+将包含 `account_group` 和 `items` 的请求保存为本地 JSON，再执行：
+
+```powershell
+Get-Content -Raw -Encoding utf8 ./cancel-request.json | python -m publishing cancel
+```
+
+每项指定 `platform`、真实 `external_id`，多账号时指定 `account_key`；可用 `publish_date` 核对北京时间预约日期。仅支持 YouTube、TikTok、Instagram、Facebook，参数及结果见 [取消预约 MCP](mcp.md#start_cancel)。取消不会清理调用方数据库。
+
 ## 登录与预检
 
 ```powershell

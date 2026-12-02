@@ -6,6 +6,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { listAccountsTool, handleListAccounts, configureAccountsTool, handleConfigureAccounts } from "./tools/accounts.js";
 import { startPublishTool, pollTaskTool, handleStartPublish, handlePollTask } from "./tools/publish.js";
+import { startCancelTool, handleStartCancel } from "./tools/cancel.js";
 import {
   loginTool,
   loginStatusTool,
@@ -27,6 +28,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       loginTool,
       loginStatusTool,
       startPublishTool,
+      startCancelTool,
       pollTaskTool,
     ],
   };
@@ -52,6 +54,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         break;
       case "start_publish":
         content = [{ type: "text", text: await handleStartPublish(args) }];
+        break;
+      case "start_cancel":
+        content = [{ type: "text", text: await handleStartCancel(args) }];
         break;
       case "poll_task":
         content = [{ type: "text", text: handlePollTask(args) }];

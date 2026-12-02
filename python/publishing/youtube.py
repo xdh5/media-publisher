@@ -1,6 +1,6 @@
 """YouTube 公开发布接口，不依赖调用方的业务或数据库。"""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import requests
@@ -31,7 +31,8 @@ def verify_youtube_account(account: dict) -> dict:
 @contextmanager
 def open_youtube_account(account: dict):
     """打开账号对应的 YouTube API 客户端，并在退出时关闭传输连接。"""
-    with account_context(account) as key:
+    context = account_context(account) if account.get("credential_ref") else nullcontext(account["account_group"])
+    with context as key:
         transport = authorized_http(_load_credentials(account["platform_account_id"], key))
         try:
             with build("youtube", "v3", http=transport, cache_discovery=False) as service:
