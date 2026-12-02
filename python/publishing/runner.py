@@ -25,7 +25,13 @@ def electron_command() -> tuple[list[str], Path]:
         if not executable.is_file():
             raise RuntimeError(f"MEDIA_PUBLISHER_EXECUTABLE 指向的文件不存在：{executable}")
         return [str(executable), "cli"], root
-    electron = root / "node_modules" / "electron" / "dist" / "electron.exe"
+    electron_dist = root / "node_modules" / "electron" / "dist"
+    if sys.platform == "win32":
+        electron = electron_dist / "electron.exe"
+    elif sys.platform == "darwin":
+        electron = electron_dist / "Electron.app" / "Contents" / "MacOS" / "Electron"
+    else:
+        electron = electron_dist / "electron"
     built_main = root / "dist" / "electron" / "main.js"
     if electron.is_file() and built_main.is_file():
         return [str(electron), "--no-sandbox", "--disable-gpu", ".", "--", "cli"], root

@@ -113,10 +113,11 @@ export function resolveCliSpawn(args: string[]): {
       delete env[key];
     }
   }
+  const sandboxArgs = process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : [];
   return {
     command: localElectronBin,
     // `--` 防止 Chromium 把 --partition / --tags 等 CLI 参数当成浏览器开关并直接崩溃
-    spawnArgs: ['.', '--', 'cli', ...args],
+    spawnArgs: [...sandboxArgs, '.', '--', 'cli', ...args],
     cwd: dir,
     env,
   };

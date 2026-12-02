@@ -101,9 +101,16 @@ async function clickSphDraftButton(page) {
 async function clickSphPublishButton(page) {
   let waiting = true;
   try {
-    const receipt = await runWithPublishResponse(page, "视频号正式发表", response => {
+    const receipt = await runWithPublishResponse(page, "视频号正式发表", async response => {
       const url = new URL(response.url());
-      return response.request().method() === "POST" && url.hostname === "channels.weixin.qq.com" && [
+      if (response.request().method() !== "POST" || url.hostname !== "channels.weixin.qq.com") return false;
+      if (url.pathname.includes("/mmfinderassistant-bin/post/")) {
+        const observed = await response.json().catch(() => null);
+        console.log("[视频号发表接口观察]", JSON.stringify({ requestPath: url.pathname,
+          httpStatus: response.status(), errCode: observed?.errCode, errMsg: observed?.errMsg,
+          fields: Object.keys(observed || {}), dataFields: Object.keys(observed?.data || {}) }));
+      }
+      return [
         "/cgi-bin/mmfinderassistant-bin/post/post_create",
         "/micro/content/cgi-bin/mmfinderassistant-bin/post/post_create",
       ].includes(url.pathname.replace(/\/$/, ""));
