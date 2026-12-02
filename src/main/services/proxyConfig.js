@@ -1,7 +1,7 @@
 "use strict";
 
 import { session } from "electron";
-import { changeData } from "../server/utils.js";
+import { readBrowserAccountRecords } from "./browserAccountRecords.js";
 import {
   parseProxyUrl,
   isAccountProxyEnabled,
@@ -34,25 +34,9 @@ export function findAccountRecord(phone, pt) {
   const platform = String(pt || "").trim();
   if (!phoneSeg || !platform) return null;
 
-  const result = changeData({
-    fileName: "account",
-    type: "get",
-    item: { page: 1, pageSize: 9999 },
-  });
-  const grouped = (result && result.data) || {};
-
-  for (const dateKey of Object.keys(grouped)) {
-    const rows = grouped[dateKey] || [];
-    for (const item of rows) {
-      if (
-        String(item.pt || "").trim() === platform &&
-        normalizePhone(item.phone) === phoneSeg
-      ) {
-        return item;
-      }
-    }
-  }
-  return null;
+  return readBrowserAccountRecords().find(item =>
+    String(item.pt || "").trim() === platform && normalizePhone(item.phone) === phoneSeg
+  ) || null;
 }
 
 /**

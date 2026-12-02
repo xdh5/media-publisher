@@ -7,37 +7,12 @@ import { writeCliJson, writeCliStdout } from "./cliStdout";
 import { runOfficialPython } from "../services/officialPython";
 import { accountGroupFromArgv } from "../services/matrixDataPaths";
 import { probeAccountSessions } from "../services/accountSessionProbe.js";
+import { readBrowserAccountRecords } from "../services/browserAccountRecords.js";
 
 const ACCOUNT_PLATFORMS = new Set(["抖音", "头条", "视频号", "哔哩哔哩", "快手"]);
 
-function getAccountsDir() {
-  const documents = app.getPath("documents");
-  return path.join(documents, "media-publisher", "data", "account");
-}
-
 function readAccounts() {
-  const dir = getAccountsDir();
-  const files = fs.existsSync(dir)
-    ? fs.readdirSync(dir).filter(f => f.endsWith(".json"))
-    : [];
-  const seen = new Map();
-  for (const f of files) {
-    let list;
-    try {
-      list = JSON.parse(fs.readFileSync(path.join(dir, f), "utf-8"));
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (!item || !item.phone || !item.pt) continue;
-      const key = `${item.phone}__${item.pt}`;
-      const prev = seen.get(key);
-      if (!prev || (item.createTime || 0) > (prev.createTime || 0)) {
-        seen.set(key, item);
-      }
-    }
-  }
+  const seen = new Map(readBrowserAccountRecords().map(item => [`${item.phone}__${item.pt}`, item]));
   // 命令行登录只保存会话分区；直接发现当前账号组的分区，无需账号树记录。
   const group = accountGroupFromArgv();
   const partitionsDir = path.join(app.getPath("sessionData"), "Partitions");

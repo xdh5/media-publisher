@@ -2,14 +2,6 @@
 
 const path = require('path')
 const { dependencies } = require('../package.json')
-const webpack = require('webpack')
-
-const userConfig = {
-  NODE_ENV: "development",
-  URL_SIGNATURE: "true",
-  TERGET_ENV: "development",
-}
-
 let mainConfig = {
   infrastructureLogging: {
     level: 'warn'
@@ -43,26 +35,10 @@ let mainConfig = {
     libraryTarget: 'commonjs2',
     path: path.join(__dirname, '../dist/electron')
   },
-  plugins: [
-    new webpack.DefinePlugin({
-      'process.env.userConfig': JSON.stringify(userConfig)
-    })
-  ],
   resolve: {
     extensions: ['.js', '.json', '.node']
   },
   target: 'electron-main',
-}
-
-/**
- * Adjust mainConfig for development settings
- */
-if (process.env.NODE_ENV !== 'production') {
-  mainConfig.plugins.push(
-    new webpack.DefinePlugin({
-      'process.env.libPath': `"${path.join(__dirname, '..').replace(/\\/g, '\\\\')}"`
-    })
-  )
 }
 
 module.exports = mainConfig

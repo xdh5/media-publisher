@@ -2,39 +2,11 @@
 
 import { validAccountGroup } from "../services/matrixDataPaths";
 
-const OFFICIAL_ALIASES = {
-  youtube: 'youtube',
-  yt: 'youtube',
-  ytb: 'youtube',
-  tiktok: 'tiktok',
-  tk: 'tiktok',
-  instagram: 'instagram',
-  ig: 'instagram',
-  ins: 'instagram',
-  facebook: 'facebook',
-  fb: 'facebook'
-}
-
-const PLATFORM_ALIASES = {blbl: '哔哩哔哩',
-bilibili: '哔哩哔哩',
-哔哩哔哩: '哔哩哔哩',
-dy: '抖音',
-douyin: '抖音',
-抖音: '抖音',
-sph: '视频号',
-shipin: '视频号',
-shipinhao: '视频号',
-视频号: '视频号',
-ks: '快手',
-kuaishou: '快手',
-快手: '快手',
-tt: '头条',
-toutiao: '头条',
-头条: '头条',
-头条号: '头条'}
-
-/** 当前支持抖音、视频号、快手、头条和B站扫码登录 */
-const SUPPORTED_LOGIN = ['抖音', '视频号', '快手', '头条', '哔哩哔哩']
+import {
+  OFFICIAL_PLATFORM_ALIASES as OFFICIAL_ALIASES,
+  PLATFORM_ALIASES,
+  VIDEO_PUBLISH_CANONICAL as SUPPORTED_LOGIN,
+} from "../../shared/publishPlatforms.js";
 
 /**
  * 解析 `cli login` 后的 argv（不含子命令名 login）

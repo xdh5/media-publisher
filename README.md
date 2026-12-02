@@ -2,6 +2,19 @@
 
 独立的发布 CLI 和 MCP。
 
+## 职责划分
+
+| 目录 | 职责 |
+| --- | --- |
+| `src/main/cli` | 解析命令、登录和账号查询入口 |
+| `src/main/services` | 浏览器会话、代理和发布执行 |
+| `src/shared` | 浏览器平台别名、参数规范及校验 |
+| `python/publishing` | 账号路由、预约、批次编排与公开发布接口 |
+| `python/platform_api` | 官方平台账号查询及上传适配器 |
+| `mcp/src` | MCP 参数声明、进程调用和后台任务 |
+
+CLI 与 MCP 共用 Python 官方发布派发入口；账号查询和授权核验共用官方账号服务。Publisher 不依赖调用方的业务模块或数据库。
+
 ## 安装
 
 需要 Node.js 20、Python 3.10 以上。在 Publisher 根目录执行：

@@ -54,26 +54,27 @@ cd mcp && npm install && npm run build
 
 | Tool | 说明 |
 | --- | --- |
+| `configure_accounts` | 保存账号组与平台账号配置，凭据只传引用 |
 | `list_accounts` | 列出 `data/<账号组>` 里的平台账号 |
 | `login` | 为账号组扫码，或打开海外平台的系统浏览器授权 |
 | `login_status` | 查询扫码或授权结果 |
 | `start_publish` | 按账号组把多条视频一次发到多个平台，立即返回任务 |
 | `poll_task` | 轮询发布任务 |
 
-账号只从 `data/finance`、`data/korean`、`data/chinese` 解析，不传手机号。浏览器会话看 `Partitions`，YouTube、TikTok、Instagram、Facebook 看该账号组的官方凭据。平台账号、预约时间和实际上传都由矩媒的 `python -m publishing` 完成，media-factory 的发布 MCP 调用同一份代码。官方接口在 `python/platform_api`。
+账号组来自 Publisher 的 `data/accounts.json` 和 `data/<账号组>`。浏览器会话保存在 `Partitions`，海外平台使用账号对应的官方凭据。发布参数和预约由 `python -m publishing` 统一执行，官方适配器位于 `python/platform_api`。
 
 ### list_accounts
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `account_group` | 否 | `finance` / `korean` / `chinese`。不传则列出 data 里现有账号组 |
+| `account_group` | 否 | 已配置的账号组。不传则列出全部账号组 |
 | `platform` | 否 | 平台过滤 |
 
 ### login
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `platform` | 是 | 扫码：`douyin` / `kuaishou` / `toutiao` / `wechat_channels`；官方授权：`youtube` / `tiktok` / `instagram` / `facebook` |
+| `platform` | 是 | 扫码：`douyin` / `kuaishou` / `toutiao` / `wechat_channels` / `bilibili`；官方授权：`youtube` / `tiktok` / `instagram` / `facebook` |
 | `account_group` | 是 | data 中的账号组 |
 | `timeoutSec` | 否 | 等待秒数，默认 900 |
 | `force` | 否 | 登录失效时强制刷新 |

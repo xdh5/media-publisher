@@ -2,17 +2,12 @@
 
 export const VIDEO_LINK_TYPES = {
   NONE: "none",
-  OFFICIAL_ARTICLE: "official_article",
-  RED_PACKET_COVER: "red_packet_cover",
   PRODUCT: "product",
-  MINI_GAME: "mini_game",
-  MINI_DRAMA: "mini_drama",
 };
 
 /**
  * 平台链接能力表。
  * platformAvailable 表示平台页面存在该能力；automationSupported 表示工具已完成并验证自动化。
- * 会员专区不进入工具能力表；小游戏与短剧仅预留结构，未验证前不向用户开放。
  */
 const VIDEO_LINK_CAPABILITIES = {
   视频号: {
@@ -39,42 +34,6 @@ const VIDEO_LINK_CAPABILITIES = {
         automationSupported: true,
         selectionMode: "product_id",
       },
-      {
-        type: VIDEO_LINK_TYPES.OFFICIAL_ARTICLE,
-        label: "公众号文章",
-        inputKind: "url",
-        placeholder: "粘贴公众号文章链接",
-        maxLength: 2048,
-        platformAvailable: true,
-        automationSupported: false,
-      },
-      {
-        type: VIDEO_LINK_TYPES.RED_PACKET_COVER,
-        label: "红包封面",
-        inputKind: "url",
-        placeholder: "粘贴红包封面链接",
-        maxLength: 2048,
-        platformAvailable: true,
-        automationSupported: false,
-      },
-      {
-        type: VIDEO_LINK_TYPES.MINI_GAME,
-        label: "小游戏",
-        inputKind: "entity_id",
-        placeholder: "输入小游戏编号",
-        maxLength: 64,
-        platformAvailable: true,
-        automationSupported: false,
-      },
-      {
-        type: VIDEO_LINK_TYPES.MINI_DRAMA,
-        label: "小程序短剧",
-        inputKind: "entity_id",
-        placeholder: "输入短剧编号",
-        maxLength: 64,
-        platformAvailable: true,
-        automationSupported: false,
-      },
     ],
   },
 };
@@ -95,7 +54,7 @@ export function getVideoLinkTypeCapability(platform, type) {
   );
 }
 
-/** GUI 可展示的平台链接类型（含尚未开放自动化的占位项）。 */
+/** 平台支持的链接类型。 */
 export function getDisplayableVideoLinkTypes(platform) {
   const capability = getVideoLinkCapability(platform);
   if (!capability) return [];
@@ -106,12 +65,6 @@ export function getDisplayableVideoLinkTypes(platform) {
 export function getSupportedVideoLinkTypes(platform) {
   return getDisplayableVideoLinkTypes(platform).filter(
     (item) => item.automationSupported
-  );
-}
-
-export function platformSupportsVideoLink(platform) {
-  return getDisplayableVideoLinkTypes(platform).some(
-    (item) => item.type !== VIDEO_LINK_TYPES.NONE
   );
 }
 

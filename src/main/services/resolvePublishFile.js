@@ -55,8 +55,10 @@ export async function resolvePublishFile(file) {
   }
 
   if (!isRemotePublishFile(raw)) {
+    const localPath = path.resolve(raw);
+    if (!fs.statSync(localPath).isFile()) throw new Error("发布素材必须是文件");
     return {
-      localPath: path.resolve(raw),
+      localPath,
       remoteUrl: null,
       cleanup: null,
     };

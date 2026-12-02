@@ -5,8 +5,6 @@ import path from "path";
 import util from "util";
 import { resolveMatrixRoot } from "./matrixDataPaths.js";
 
-const LOG_FILE_NAME_RE = /^\d{4}-\d{2}-\d{2}\.log$/;
-
 let installed = false;
 let logFilePath = "";
 const sink = { stream: null };
@@ -51,7 +49,7 @@ function openLogStream(app) {
 }
 
 /**
- * 将主进程 console 输出追加写入应用日志目录下的文件（GUI / CLI 均可用）。
+ * 将主进程 console 输出追加写入应用日志目录下的文件。
  */
 export function installMainProcessLogFile(app) {
   if (installed) return;
@@ -88,28 +86,4 @@ export function installMainProcessLogFile(app) {
 
 export function getMainProcessLogDir(app) {
   return path.join(process.env.MEDIA_PUBLISHER_DIR || resolveMatrixRoot(app), "logs");
-}
-
-export function getMainProcessLogFilePath(app) {
-  return getLogFilePath(app);
-}
-
-/**
- * 清空主进程日志目录下所有按天保存的日志，并在已安装时重新打开今日日志。
- */
-export function clearMainProcessLogFile(app) {
-  const logDir = getMainProcessLogDir(app);
-  fs.mkdirSync(logDir, { recursive: true });
-  closeLogStream();
-  fs.readdirSync(logDir).forEach((name) => {
-    if (!LOG_FILE_NAME_RE.test(name)) return;
-    fs.rmSync(path.join(logDir, name), { force: true });
-  });
-  if (!installed) {
-    logFilePath = "";
-    return;
-  }
-  openLogStream(app).write(
-    `[${new Date().toISOString()}] [LOG] media-publisher 主进程日志已清空。\n`
-  );
 }

@@ -93,10 +93,10 @@ def account_context(row: dict):
 
 def verify_account(row: dict) -> dict:
     """查询真实授权账号并核验平台 ID，拒绝凭据与路由串号。"""
-    from .cli import _accounts
+    from .accounts import list_platform_accounts
 
     with account_context(row) as key:
-        found = [item for item in _accounts(key, platform=row["platform"])
+        found = [item for item in list_platform_accounts(key, platform=row["platform"])
                  if item["account_id"] == row["connector_account_id"]]
         if row["platform"] == "youtube":
             from google_auth_httplib2 import AuthorizedHttp

@@ -1,22 +1,9 @@
 "use strict";
 
-const PLATFORM_ALIASES = {dy: "抖音",
-douyin: "抖音",
-抖音: "抖音",
-sph: "视频号",
-wechat_channels: "视频号",
-视频号: "视频号",
-blbl: "哔哩哔哩",
-bilibili: "哔哩哔哩",
-哔哩哔哩: "哔哩哔哩",
-tt: "头条",
-toutiao: "头条",
-头条: "头条",
-ks: "快手",
-kuaishou: "快手",
-快手: "快手"};
-
-const CANONICAL = ["抖音", "视频号", "哔哩哔哩", "头条", "快手"];
+import {
+  PLATFORM_ALIASES,
+  VIDEO_PUBLISH_CANONICAL as CANONICAL,
+} from "../../shared/publishPlatforms.js";
 
 export function parseAccountsArgs(subArgv) {
   const args = Array.isArray(subArgv) ? subArgv : [];
@@ -84,7 +71,7 @@ export function accountsHelpText() {
 用法: <应用> cli accounts [选项]
 
 使用账号的会话分区打开真实发布页，区分已验证、需要登录及检测失败；不上传或发布作品。
-数据来源：<Documents>/media-publisher/data/account/*.json（与 GUI 共用）。
+数据来源：data/<账号组>/Partitions 会话及已有账号记录。
 
 选项:
   -p, --platform <id>   仅列某个平台：dy|抖音、tt|头条、ks|快手、blbl|哔哩哔哩、sph|视频号

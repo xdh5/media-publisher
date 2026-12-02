@@ -5,6 +5,7 @@ from __future__ import annotations
 from .accounts import resolve_group_accounts
 from .platforms import PlatformSpec, PublishError, resolve_platform
 from .runner import run_browser_publish
+from .official import publish_official_video
 from .schedule import resolve_timings
 
 def _text(value: object) -> str:
@@ -93,57 +94,6 @@ def _check_target(target: dict, spec: PlatformSpec) -> None:
         length = len(target["bt2"])
         if length < 6 or length > 16:
             raise PublishError(f"视频号短标题须为 6～16 字，当前 {length} 字：{target['title']}")
-
-def _publish_official(target: dict, account: dict, spec: PlatformSpec, timing: dict) -> dict:
-    if account.get("credential_ref"):
-        from platform_api.account_registry import account_context
-        with account_context(account) as key:
-            return _publish_official_with_context(target, {**account, "account_group": key}, spec, timing)
-    return _publish_official_with_context(target, account, spec, timing)
-
-def _publish_official_with_context(target: dict, account: dict, spec: PlatformSpec, timing: dict) -> dict:
-    from platform_api.facebook.publish_to_facebook import publish_to_facebook
-    from platform_api.instagram.publish_to_instagram import publish_to_instagram
-    from platform_api.tiktok.publish_to_tiktok import publish_to_tiktok
-    from platform_api.youtube.publish_to_youtube import publish_to_youtube
-
-    publish_at = timing["cli_publish_at"]
-    description = target["description"]
-    if spec.code == "youtube":
-        options = target["youtube_options"]
-        return publish_to_youtube(
-            account["account_id"],
-            target["file"],
-            target["title"],
-            description=description,
-            account=account["account_group"],
-            privacy_status=options["privacy_status"],
-            category_id=options["category_id"],
-            language=options["language"],
-            made_for_kids=options["made_for_kids"],
-            publish_at=publish_at,
-            publication_id=target["publication_id"],
-            thumbnail_path=target["thumbnail_path"] or None,
-        )
-    if spec.code == "tiktok":
-        return publish_to_tiktok(
-            account["account_id"],
-            target["video_url"],
-            description,
-            account=account["account_group"],
-            publish_at=publish_at,
-        )
-    if spec.code == "instagram":
-        return publish_to_instagram(account["account_id"], target["video_url"], description, publish_at=publish_at)
-    if spec.code == "facebook":
-        return publish_to_facebook(
-            account["account_id"],
-            target["video_url"],
-            target["description"],
-            title=target["title"],
-            publish_at=publish_at,
-        )
-    raise PublishError(f"不支持的官方平台：{spec.code}")
 
 def _publish_browser(target: dict, account: dict, spec: PlatformSpec, timing: dict) -> dict:
     if spec.code == "bilibili" and target["ai_chapters"]:
@@ -272,7 +222,7 @@ def publish_batch(request: dict, progress=None, *, account_routes: dict | None =
             if account.get("error"):
                 raise PublishError(str(account["error"]))
             if spec.connector == "official":
-                result = _publish_official(target, account, spec, timing)
+                result = publish_official_video(target, account, timing["cli_publish_at"])
             else:
                 result = _publish_browser(target, account, spec, timing)
         except Exception as exc:

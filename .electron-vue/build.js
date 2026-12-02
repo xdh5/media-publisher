@@ -14,8 +14,7 @@ const errorLog = chalk.bgRed.white(' ERROR ') + ' '
 const okayLog = chalk.bgBlue.white(' OKAY ') + ' '
 const isCI = process.env.CI || false
 
-if (process.env.BUILD_TARGET === 'web') web()
-else build()
+build()
 
 function clean() {
   /* 不再保留 build/icons：旧版 electron-vue 留下的默认 icon.ico 会干扰 Windows 安装包/快捷方式图标 */
@@ -80,11 +79,6 @@ function pack(config) {
       }
     })
   })
-}
-
-function web() {
-  console.error("media-publisher 已移除图形界面，不再构建网页前端。")
-  process.exit(1)
 }
 
 function greeting() {

@@ -1,4 +1,4 @@
-"""读取矩媒 data/<账号组>/.env。不读取 media-factory 的环境文件。"""
+"""读取 Publisher 的 data/<账号组>/.env。"""
 
 from __future__ import annotations
 

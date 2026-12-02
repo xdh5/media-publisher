@@ -1,1 +1,1 @@
-"""统一发布。media-factory 与 media-publisher MCP 都调用这里。"""
+"""统一发布：账号路由、平台预约和批次执行。"""

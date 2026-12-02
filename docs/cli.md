@@ -23,8 +23,6 @@ python -m pip install ./python
 | 视频号 | sph / wechat_channels |
 | B站 | blbl / bilibili |
 | 头条 | tt / toutiao |
-| 百家号 | bjh / baijiahao |
-| 小红书 | xhs / xiaohongshu |
 | YouTube | youtube / yt / ytb |
 | TikTok | tiktok / tk |
 | Instagram | instagram / ig / ins |
@@ -114,7 +112,7 @@ media-publisher cli publish -p blbl --phone demo --file D:/video.mp4 --title "�
 | -f、--file | 本地视频或 HTTP(S) 视频 URL，远程文件先下载，任务结束清理临时文件 |
 | -t、--title | 单文件标题，必填 |
 | --description、--desc | 描述 |
-| --tags、--bq | 空格分隔标签；抖音、快手、视频号补 #，B站、小红书按独立标签处理 |
+| --tags、--bq | 空格分隔标签；抖音、快手、视频号补 #，B站按独立标签处理 |
 | --bt2 | 视频号短标题，建议6–16字，不传为空 |
 | --name、--book-name | 任务名称，默认取文件名 |
 | --creative-statement、--cs | 创作声明，默认 none |
@@ -232,7 +230,7 @@ Get-Content -Raw -Encoding utf8 ./request.json | python -m publishing publish
 
 ## 浏览器超时日志
 
-页面连续10分钟无进展时，保存 Electron 截图和阶段诊断到 `logs/publish-stalls/`，关闭本条窗口并返回失败；单条 CLI 进程退出，批次继续下一条，小红书仍暂停本批剩余小红书任务。截图失败时在 diagnostic.json 记录原因。已提交但结果不明的条目须核对回执后再重发。
+页面连续10分钟无进展时，保存 Electron 截图和阶段诊断到 `logs/publish-stalls/`，关闭本条窗口并返回失败；单条 CLI 进程退出，批次继续下一条。截图失败时在 diagnostic.json 记录原因。已提交但结果不明的条目须核对回执后再重发。
 
 ## 其他 CLI
 
@@ -276,9 +274,7 @@ node dist/index.js
 | MEDIA_PUBLISHER_TIMEOUT_SECONDS | 执行器等待上限，默认14520秒 |
 | PUPPETEER_EXECUTABLE_PATH | 无头抖音浏览器路径 |
 | YOUTUBE_FALLBACK_PROXY | YouTube 超时代理，默认本机7897；空值禁用 |
-| MEDIA_PUBLISHER_DISABLE_TELEMETRY | 关闭启动统计 |
-| MEDIA_PUBLISHER_GIST_ID、MEDIA_PUBLISHER_GIST_TOKEN | 可选启动统计配置 |
 
 ## 许可
 
-感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia) 和 [social-auto-upload](https://github.com/dreammis/social-auto-upload)。许可证：[GPL-2.0-only](./LICENSE)、[小红书上游 MIT](./LICENSE.social-auto-upload)。
+感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia) 和 [social-auto-upload](https://github.com/dreammis/social-auto-upload)。许可证：[GPL-2.0-only](../LICENSE)、[小红书上游 MIT](../LICENSE.social-auto-upload)。

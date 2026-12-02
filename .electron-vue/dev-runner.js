@@ -88,12 +88,7 @@ function startElectron() {
     path.join(__dirname, '../dist/electron/main.js')
   ]
 
-  // detect yarn or npm and process commandline args accordingly
-  if (process.env.npm_execpath.endsWith('yarn.js')) {
-    args = args.concat(process.argv.slice(3))
-  } else if (process.env.npm_execpath.endsWith('npm-cli.js')) {
-    args = args.concat(process.argv.slice(2))
-  }
+  args = args.concat(process.argv.slice(2))
 
   const childEnv = { ...process.env }
   delete childEnv.ELECTRON_RUN_AS_NODE

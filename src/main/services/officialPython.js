@@ -3,11 +3,10 @@
 import { spawnSync } from "child_process";
 import path from "path";
 import { resolveMatrixRoot } from "./matrixDataPaths";
-
-const OFFICIAL_PLATFORMS = new Set(["youtube", "yt", "ytb", "tiktok", "tk", "instagram", "ig", "ins", "facebook", "fb"]);
+import { resolveOfficialPlatform } from "../../shared/publishPlatforms.js";
 
 export function isOfficialPlatform(value) {
-  return OFFICIAL_PLATFORMS.has(String(value || "").trim().toLowerCase());
+  return Boolean(resolveOfficialPlatform(value));
 }
 
 export function officialPlatformFromArgv(argv) {

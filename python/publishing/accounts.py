@@ -112,7 +112,7 @@ def _official_accounts(group: str, platforms: set[str] | None = None) -> tuple[l
                 accounts.append({**route, "error": str(exc)})
         return accounts, ""
     try:
-        from platform_api.cli import _accounts as list_official_rows
+        from platform_api.accounts import list_platform_accounts as list_official_rows
         from platform_api.group_env import load_matrix_group_envs
         load_matrix_group_envs()
         rows = []

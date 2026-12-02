@@ -135,20 +135,6 @@ export function getEnabledAccountProxies(proxy) {
 
 /**
  * @param {{ enabled?: boolean, url?: string, proxies?: Array<{ enabled?: boolean, url?: string }> } | null | undefined} proxy
- * @returns {string}
- */
-export function getAccountProxyDisplay(proxy) {
-  const enabledProxies = getEnabledAccountProxies(proxy);
-  if (enabledProxies.length === 0) return "";
-  const parsed = parseProxyUrl(enabledProxies[0].url);
-  if (!parsed.ok) return "代理配置无效";
-  return enabledProxies.length > 1
-    ? `${parsed.value.display} 等 ${enabledProxies.length} 个`
-    : parsed.value.display;
-}
-
-/**
- * @param {{ enabled?: boolean, url?: string, proxies?: Array<{ enabled?: boolean, url?: string }> } | null | undefined} proxy
  * @returns {{ enabled: true, url: string } | null}
  */
 export function pickActiveAccountProxy(proxy) {

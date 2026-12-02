@@ -6,63 +6,11 @@ import argparse
 import json
 import sys
 
-from platform_api.facebook.publish_to_facebook import (
-    list_facebook_accounts,
-    publish_to_facebook,
-)
-from platform_api.instagram.publish_to_instagram import (
-    list_instagram_accounts,
-    publish_to_instagram,
-)
-from platform_api.tiktok.publish_to_tiktok import (
-    list_tiktok_accounts,
-    publish_to_tiktok,
-)
-from platform_api.youtube.publish_to_youtube import (
-    list_youtube_accounts,
-    publish_to_youtube,
-)
+from platform_api.accounts import list_platform_accounts
 
 
 def _dump(payload: dict | list) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-
-
-def _accounts(group: str, platform: str | None = None) -> list[dict]:
-    rows = []
-    for item in (list_youtube_accounts(group) if platform in (None, "youtube") else []):
-        rows.append({
-            "platform": "youtube",
-            "account_ref": item["account"],
-            "account_id": item["channel_id"],
-            "platform_account_id": item["channel_id"],
-            "display_name": item["channel_title"],
-        })
-    for item in (list_tiktok_accounts(group) if platform in (None, "tiktok") else []):
-        rows.append({
-            "platform": "tiktok",
-            "account_ref": item["account"],
-            "account_id": item["account_id"],
-            "platform_account_id": item["platform_account_id"],
-            "display_name": item["account_title"],
-        })
-    for item in (list_instagram_accounts(group) if platform in (None, "instagram") else []):
-        rows.append({
-            "platform": "instagram",
-            "account_ref": item["account"],
-            "account_id": item["user_id"],
-            "platform_account_id": item["platform_account_id"],
-            "display_name": item["account_title"],
-        })
-    for item in (list_facebook_accounts(group) if platform in (None, "facebook") else []):
-        rows.append({
-            "platform": "facebook",
-            "account_ref": item["account"],
-            "account_id": item["page_id"],
-            "platform_account_id": item["platform_account_id"],
-            "display_name": item["page_name"],
-        })
-    return rows
 
 
 def _publish(args: argparse.Namespace) -> dict:
@@ -87,43 +35,19 @@ def _publish(args: argparse.Namespace) -> dict:
 
 
 def _publish_with_credentials(args: argparse.Namespace) -> dict:
+    from publishing.official import publish_official_video
     from publishing.platforms import resolve_platform
-    platform = resolve_platform(args.platform).code
-    group = str(args.phone).strip()
-    account_id = str(args.account_id).strip()
-    publish_at = str(args.publish_at or "").strip() or None
-    if platform == "youtube":
-        return publish_to_youtube(
-            account_id,
-            args.file,
-            args.title,
-            description=args.description or "",
-            account=group,
-            privacy_status=args.privacy,
-            category_id=args.category_id, language=args.language,
-            made_for_kids=args.made_for_kids, thumbnail_path=args.thumbnail_path or None,
-            publish_at=publish_at,
-            publication_id=args.publication_id or "",
-        )
-    if platform == "tiktok":
-        return publish_to_tiktok(
-            account_id,
-            args.video_url,
-            args.description or "",
-            account=group,
-            publish_at=publish_at,
-        )
-    if platform == "instagram":
-        return publish_to_instagram(account_id, args.video_url, args.description or "", publish_at=publish_at)
-    if platform == "facebook":
-        return publish_to_facebook(
-            account_id,
-            args.video_url,
-            args.description or "",
-            title=args.title or "",
-            publish_at=publish_at,
-        )
-    raise ValueError(f"不支持的官方平台：{platform}")
+
+    target = {
+        "platform": resolve_platform(args.platform).code,
+        "file": args.file, "video_url": args.video_url,
+        "title": args.title or "", "description": args.description or "",
+        "thumbnail_path": args.thumbnail_path or "", "publication_id": args.publication_id or "",
+        "youtube_options": {"privacy_status": args.privacy, "category_id": args.category_id,
+                            "language": args.language, "made_for_kids": args.made_for_kids},
+    }
+    account = {"account_id": str(args.account_id).strip(), "account_group": str(args.phone).strip()}
+    return publish_official_video(target, account, str(args.publish_at or "").strip() or None)
 
 
 def main() -> None:
@@ -153,7 +77,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "accounts":
-            _dump(_accounts(args.group))
+            _dump(list_platform_accounts(args.group))
             return
         _dump(_publish(args))
     except Exception as exc:

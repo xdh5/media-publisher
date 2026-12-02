@@ -26,7 +26,6 @@ import pie from "puppeteer-in-electron";
 import { isCliMode, runCliMain } from "./cli";
 import { installMainProcessLogFile } from "./services/mainProcessLogFile";
 import { initializeElectronRuntime } from "./services/electronStartup";
-import { reportUsageTelemetry } from "./services/usageTelemetry";
 import { configureMatrixSessionData, acquireMatrixSession } from "./services/matrixDataPaths";
 
 const cliMode = isCliMode(process.argv);
@@ -56,7 +55,6 @@ async function startApplication() {
     }
     // 调试端口必须在 ready 前注册，账号组锁只阻止后续 CLI 访问会话。
     await Promise.all([initializeElectronRuntime({ app, pie }), acquireMatrixSession(app)]);
-    reportUsageTelemetry(app, "cli").catch(() => {});
     console.log("[startup] CLI 参数已识别，开始执行命令");
     const code = await runCliMain(process.argv);
     const exitCode = typeof code === "number" ? code : 0;
