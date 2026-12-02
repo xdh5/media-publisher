@@ -240,7 +240,7 @@ python -m platform_api.oauth --inspect-token ./token.json
 python -m platform_api.oauth --configure-env ./data/demo/.env --token-file ./token.json --account demo --channel-id <频道ID>
 ```
 
-OAuth 参数：`--client-secret`、`--output`、`--inspect-token`、`--configure-env`、`--token-file`、`--account`、`--channel-id`、`--channel-title`、`--port`（默认18765）、`--callback`。
+OAuth 参数：`--client-secret`、`--output`、`--inspect-token`、`--configure-env`、`--token-file`、`--account`（写配置时必填）、`--channel-id`、`--channel-title`、`--port`（默认18765）、`--callback`。授权使用系统默认浏览器；无法自动打开时，可手动打开终端输出的链接。
 
 ## MCP
 

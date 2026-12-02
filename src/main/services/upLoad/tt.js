@@ -70,13 +70,6 @@ async function detectToutiaoHorizontal(page) {
   return Boolean(button && await button.evaluate(element => element.getBoundingClientRect().width > 0))
 }
 
-async function tryClickOptional(page, selector) {
-  const element = await page.$(selector)
-  if (!element || !await element.evaluate(node => node.getBoundingClientRect().width > 0)) return false
-  await element.click({ delay: 200 })
-  return true
-}
-
 async function clickReadyElement(
   page,
   selector,
