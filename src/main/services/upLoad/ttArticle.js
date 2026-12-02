@@ -87,7 +87,6 @@ export async function publishToutiaoArticle(page, data, window, event) {
   await waitToutiaoArticleImagesReady(page, imageCount);
   // 预览和插图处理可能重新选择三图，正式提交前以组件状态再次确认无封面。
   await selectNoCover();
-  await page.screenshot({ path: path.join(manifest.output_dir, 'toutiao-article-preview.png') });
   setPublishStage(page, "确认发布头条文章");
   await submitToutiaoContent(page, data, "article", () =>
     clickToutiaoText(page, scheduled || preview ? "确认发布" : "发布"));

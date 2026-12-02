@@ -184,13 +184,7 @@ export async function setDialogSchedule(page, platform, publishAt, article = fal
 
   if (platform === "头条") {
     const selectValue = async (selector, value, label) => {
-      const opened = await page.evaluate((targetSelector) => {
-        const target = document.querySelector(targetSelector);
-        if (!target) return false;
-        target.click();
-        return true;
-      }, selector);
-      if (!opened) throw new Error(`头条未找到${label}下拉框`);
+      await page.click(selector);
       await page.waitForTimeout(250);
       const pickOnce = () =>
         page.evaluate((expected) => {
@@ -249,6 +243,21 @@ export async function setDialogSchedule(page, platform, publishAt, article = fal
         const norm = text => String(text || '').replace(/\s+/g, '').replace(/\d+/g, value => String(Number(value)));
         return norm(document.querySelector(`${targetSelector} .byte-select-view-value`)?.textContent) === norm(expected);
       }, { timeout: 0, polling: 100 }, selector, value);
+      // 下拉框文案更新后，仍须等预约时间状态同步，才能选择下一项。
+      await page.waitForFunction((targetSelector, expected) => {
+        const actual = document.querySelector(".common-timing-picker .timer-time, .common-timing-picker .publish-time")?.textContent.trim() || "";
+        if (targetSelector.includes("day-select")) return actual.slice(0, 10) === expected.slice(0, 10);
+        if (targetSelector.includes("hour-select")) return actual.slice(11, 13) === expected.slice(11, 13);
+        return actual === expected;
+      }, { timeout: 10000, polling: 100 }, selector, publishAt.minute).catch(async () => {
+        const state = await page.evaluate(() => [...document.querySelectorAll(".common-timing-picker")].map(modal => ({
+          day: modal.querySelector(".day-select .byte-select-view-value")?.textContent,
+          hour: modal.querySelector(".hour-select .byte-select-view-value")?.textContent,
+          minute: modal.querySelector(".minute-select .byte-select-view-value")?.textContent,
+          actual: modal.querySelector(".timer-time, .publish-time")?.textContent,
+        })));
+        throw new Error(`头条${label}选择尚未同步到预约时间：${JSON.stringify(state)}`);
+      });
     };
 
     await selectValue(".common-timing-picker .day-select", publishAt.monthDay, "日期");
