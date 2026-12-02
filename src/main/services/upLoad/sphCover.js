@@ -80,18 +80,16 @@ export async function uploadSphCover(page, filename, share = false) {
     const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", context.getImageData(0, 0, canvas.width, canvas.height).data))].join(",");
     return actual === expected;
   }, { timeout: 0, polling: 500 }, expectedHash);
-  if (share) {
-    await page.waitForFunction(() => {
-      const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
-      const editor = (root.querySelector(".edit-cover-dialog-container") || document.querySelector(".edit-cover-dialog-container")).__vue__;
-      const renderer = editor.$refs.cropRef;
-      const image = renderer?.$refs.croppieRefHorizon?.croppie?.elements.img;
-      return !editor.isCroppieLoading && renderer?.isCroppieReady && image?.complete &&
-        (image.naturalWidth || image.width) > 0 && (image.naturalHeight || image.height) > 0;
-    }, { timeout: 0, polling: 500 }).catch(() => {
-      throw new Error("4:3封面原图尚未就绪，停止发表，未提交作品");
-    });
-  }
+  setPublishStage(page, `等待视频号${heading}裁剪器就绪`);
+  await page.waitForFunction(isShare => {
+    const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
+    const editor = (root.querySelector(".edit-cover-dialog-container") || document.querySelector(".edit-cover-dialog-container")).__vue__;
+    const renderer = editor.$refs.cropRef;
+    const crop = isShare ? renderer?.$refs.croppieRefHorizon : renderer?.$refs.croppieRefVertical;
+    const image = crop?.croppie?.elements.img;
+    return !editor.isCroppieLoading && renderer?.isCroppieReady && image?.complete &&
+      (image.naturalWidth || image.width) > 0 && (image.naturalHeight || image.height) > 0;
+  }, { timeout: 0, polling: 250 }, share);
   setPublishStage(page, `保存视频号${heading}封面`);
   await page.evaluate(title => {
     const root = (document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document);
