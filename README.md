@@ -78,6 +78,8 @@ node dist/index.js
 
 ## 许可
 
+YouTube Python 集成见 [公开接口](docs/python-youtube-api.md)。
+
 独立安装及发布参数检查见 [发布参数验收](docs/publish-parameter-verification.md)。
 
 感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia) 和 [social-auto-upload](https://github.com/dreammis/social-auto-upload)。许可证：[GPL-2.0-only](LICENSE)。
