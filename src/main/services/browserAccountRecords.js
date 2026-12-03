@@ -2,11 +2,11 @@
 
 import fs from "fs";
 import path from "path";
-import { app } from "electron";
+import { resolveMatrixRoot } from "./matrixDataPaths";
 
 /** 只读旧账号记录，供账号查询和代理配置共用；登录会话由账号组目录管理。 */
 export function readBrowserAccountRecords() {
-  const directory = path.join(app.getPath("documents"), "media-publisher", "data", "account");
+  const directory = path.join(process.env.MEDIA_PUBLISHER_DIR || resolveMatrixRoot(), "data", "account");
   if (!fs.existsSync(directory)) return [];
   const accounts = new Map();
   for (const name of fs.readdirSync(directory).filter(name => name.endsWith(".json"))) {

@@ -78,7 +78,7 @@ export function parseLoginArgs(subArgv) {
   const lower = raw.toLowerCase()
   const official = OFFICIAL_ALIASES[lower]
   if (official) {
-    const group = String(out.phone || '').split('-')[0]
+    const group = String(out.phone || '')
     if (!validAccountGroup(group)) {
       return {
         ok: false,
@@ -107,7 +107,7 @@ export function parseLoginArgs(subArgv) {
           '缺少 --phone 或完整 --partition（须与 publish 一致，如 persist:13800138000抖音）'
       }
     }
-    const phoneSeg = String(out.phone).split('-')[0]
+    const phoneSeg = String(out.phone)
     out.partition = `persist:${phoneSeg}${out.platform}`
   }
 

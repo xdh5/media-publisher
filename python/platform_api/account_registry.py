@@ -28,6 +28,17 @@ def save_registry(value: dict, directory: Path | None = None) -> dict:
     names = [str(row["name"]) for row in groups]
     if any(not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name) for name in names) or len(set(names)) != len(names):
         raise ValueError("账号组标识无效或重复")
+    codes = [row["code"] for row in groups]
+    if any(not isinstance(code, str) or not code.strip() for code in codes) or len(set(codes)) != len(codes):
+        raise ValueError("账号组代码不能为空或重复")
+    keys = [row["account_key"] for row in members]
+    if any(not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key) for key in keys) or len(set(keys)) != len(keys):
+        raise ValueError("账号标识无效或重复")
+    from publishing.platforms import resolve_platform
+    for row in members:
+        if row["group_code"] not in codes:
+            raise ValueError(f"账号所属组不存在：{row['group_code']}")
+        row["platform"] = resolve_platform(row["platform"]).code
     root = directory or DATA_ROOT
     root.mkdir(parents=True, exist_ok=True)
     path = root / "accounts.json"

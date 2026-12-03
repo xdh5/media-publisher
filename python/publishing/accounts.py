@@ -24,6 +24,8 @@ def list_data_groups() -> list[str]:
     from platform_api.account_registry import registry
     configured = [str(row["name"]) for row in registry()["groups"] if row.get("enabled", True)]
     root = data_root()
+    if (root / "accounts.json").is_file():
+        return sorted(configured)
     if not root.is_dir():
         return configured
     return sorted(set(configured + [item.name for item in root.iterdir() if item.is_dir() and ((item / "Partitions").is_dir() or (item / ".env").is_file())]))
@@ -50,6 +52,8 @@ def require_group(name: str) -> str:
         raise PublishError(f"账号组「{group}」已停用")
     if group in list_data_groups():
         return group
+    if (data_root() / "accounts.json").is_file():
+        raise PublishError(f"账号组「{group}」未配置")
     if (data_root() / group).is_dir() or _official_env_ready(group):
         return group
     groups = list_data_groups()

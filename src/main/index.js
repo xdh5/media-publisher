@@ -46,6 +46,8 @@ app.commandLine.appendSwitch("disable-features", "OutOfBlinkCors");
 
 async function startApplication() {
   try {
+    configureMatrixSessionData(app);
+    installMainProcessLogFile(app);
     const parentPid = Number(process.env.MEDIA_PUBLISHER_PARENT_PID);
     if (parentPid) {
       setInterval(() => {
@@ -77,7 +79,5 @@ if (!cliMode) {
 } else {
   // 无界面CLI由命令结果决定退出，关闭最后一个上传窗口时先完成回执输出。
   if (!process.argv.includes("--show")) app.on("window-all-closed", () => {});
-  configureMatrixSessionData(app);
-  installMainProcessLogFile(app);
   startApplication();
 }

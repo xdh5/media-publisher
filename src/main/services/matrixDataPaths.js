@@ -2,6 +2,7 @@
 
 import fs from "fs";
 import path from "path";
+import { VIDEO_PUBLISH_CANONICAL } from "../../shared/publishPlatforms.js";
 
 function readPackageName(dir) {
   try {
@@ -33,8 +34,19 @@ export function accountGroupFromArgv(argv = process.argv) {
   const args = Array.isArray(argv) ? argv : [];
   const index = args.indexOf("--phone");
   if (index >= 0) {
-    const group = String(args[index + 1] || "").split("-")[0];
+    const group = String(args[index + 1] || "");
     if (!validAccountGroup(group)) throw new Error("账号组必须是小写字母开头的字母、数字或下划线标识");
+    const partitionIndex = args.indexOf("--partition");
+    if (partitionIndex >= 0 && !VIDEO_PUBLISH_CANONICAL.some(platform => args[partitionIndex + 1] === `persist:${group}${platform}`)) {
+      throw new Error("会话分区必须属于本次账号组和有效平台");
+    }
+    const catalogPath = path.join(process.env.MEDIA_PUBLISHER_DIR || resolveMatrixRoot(), "data", "accounts.json");
+    if (fs.existsSync(catalogPath)) {
+      const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
+      const configured = catalog.groups.find(row => row.name === group);
+      if (!configured) throw new Error(`账号组「${group}」未配置`);
+      if (configured.enabled === false) throw new Error(`账号组「${group}」已停用`);
+    }
     return group;
   }
   if (args.includes("--partition")) throw new Error("使用 --partition 时仍须通过 --phone 指定账号组");
@@ -68,7 +80,7 @@ export function resolveMatrixRoot(app) {
 export function configureMatrixSessionData(app) {
   app.setAppLogsPath(path.join(process.env.MEDIA_PUBLISHER_DIR || resolveMatrixRoot(app), "logs"));
   const group = accountGroupFromArgv();
-  const dataDir = path.join(resolveMatrixRoot(app), "data", group);
+  const dataDir = path.join(process.env.MEDIA_PUBLISHER_DIR || resolveMatrixRoot(app), "data", group);
   fs.mkdirSync(dataDir, { recursive: true });
   app.setPath("sessionData", dataDir);
   const runtimeDir = path.join(dataDir, "runtime");

@@ -195,7 +195,7 @@ export function parsePublishArgs(subArgv) {
           "缺少 --phone 或完整 --partition（如 persist:13800138000抖音）",
       };
     }
-    const phoneSeg = String(out.phone).split("-")[0];
+    const phoneSeg = String(out.phone);
     out.partition = `persist:${phoneSeg}${out.platform}`;
   }
 
