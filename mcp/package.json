@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
+    "test:accounts": "npm run build && node --test tests/account-groups.test.mjs",
     "build": "tsc",
     "dev": "tsc --watch"
   },

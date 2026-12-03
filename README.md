@@ -101,6 +101,8 @@ YouTube Python 集成见 [公开接口](docs/python-youtube-api.md)。
 
 独立安装及发布参数检查见 [发布参数验收](docs/publish-parameter-verification.md)。
 
+账号组配置、切换、隔离和 MCP 主流程的自动化测试见 [账号组回归测试](docs/account-group-verification.md)。
+
 感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia)。许可证：[GPL-2.0-only](LICENSE)。
 
 ### 头条的三个独立发布目标
