@@ -12,4 +12,4 @@ description: 使用 Publisher CLI 登录、检查账号和发布视频、头条�
 5. 必须提供真实素材和发布参数。预约使用平台官方定时，不创建应用内等待队列。
 6. 检查退出码和 JSON 回执。上传成功不等同于预约已确认；失败或需人工处理时如实报告，不重复提交状态不明的任务。
 
-MCP 接入见 [MCP 手册](../../../docs/mcp.md)，YouTube 初次配置见 [OAuth 文档](../../../python/platform_api/youtube/google-oauth-client.md)。
+MCP 接入见 [MCP 手册](../../../docs/mcp.md)，YouTube 初次配置见 [OAuth 文档](../../../src/publishing_backend/platform_api/youtube/google-oauth-client.md)。

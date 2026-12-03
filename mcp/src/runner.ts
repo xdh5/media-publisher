@@ -133,7 +133,7 @@ export function spawnCli(args: string[]): ChildProcess {
   });
 }
 
-/** 调用矩媒 publishing。发布、账号和平台定义都在 python/publishing。 */
+/** 调用矩媒 publishing。发布、账号和平台定义都在 src/publishing_backend/publishing。 */
 export function runMatrixPublish(
   args: string[],
   options?: { stdin?: string; timeoutMs?: number; onProgress?: (text: string) => void },
@@ -154,7 +154,7 @@ function executeMatrixPublish(
     ? ["-3", "-m", "publishing", ...args]
     : ["-m", "publishing", ...args];
   const dir = matrixDir();
-  const pythonDir = path.join(dir, "python");
+  const pythonDir = path.join(dir, "src", "publishing_backend");
   const currentPath = process.env.PYTHONPATH;
   const child = spawn(command, spawnArgs, {
     cwd: dir,

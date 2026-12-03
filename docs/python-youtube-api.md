@@ -1,17 +1,70 @@
-# YouTube Python 公开接口
+<div align="center">
 
-独立安装 `python -m pip install ./python` 后，从 `publishing.youtube` 导入。调用方无需安装或克隆 Media Factory。
+# 🧩 YouTube 公开接口
 
-账号参数使用 Publisher 账号记录，包含 `account_key`、`platform=youtube`、`connector_account_id`、`platform_account_id`、`credential_ref`。凭据引用通过 `PUBLISHING_CREDENTIALS_JSON`、`PUBLISHING_CREDENTIALS_FILE` 或 Publisher 的 `data/credentials.json` 解析。不得把凭据正文写入业务清单。
+**把上传、预约与作品查询接入自己的 Python 项目。**
 
-| 接口 | 用途 |
+[🏠 安装](../README.md#-安装) · [👥 账号配置](accounts.md) · [🔑 Google OAuth](../src/publishing_backend/platform_api/youtube/google-oauth-client.md)
+
+</div>
+
+---
+
+## 🚀 上传视频
+
+安装后从 `publishing.youtube` 导入，账号使用 [官方账号配置](accounts.md#-手动配置官方账号)中的成员记录：
+
+```python
+import json
+from pathlib import Path
+from publishing.youtube import publish_video, verify_youtube_account
+
+catalog = json.loads(Path("data/accounts.json").read_text(encoding="utf-8"))
+account = next(row for row in catalog["members"] if row["account_key"] == "daily_youtube")
+verify_youtube_account(account)
+result = publish_video(
+    account,
+    "video.mp4",
+    "今天的视频",
+    description="这次想分享的内容",
+    privacy_status="private",
+    publication_id="daily-video-001",
+)
+print(result)
+```
+
+## 🧰 接口速查
+
+| 接口 | 返回与用途 |
 | --- | --- |
-| `verify_youtube_account(account)` | 查询真实频道并返回 OAuth 权限 `scopes` |
-| `publish_video(account, video_path, title, ...)` | 上传视频，支持描述、标签、封面、字幕、隐私、语言、预约、进度回调及产物标识 |
-| `create_upload_marker(video_path, publication_id)` | 为同一文件和产物生成稳定标记，可在上传前持久化 |
-| `find_uploaded_video(account, title, upload_marker)` | 查询已上传作品；未找到返回 `None`，找到时返回 `video_id` 和原始 `status` |
-| `open_youtube_account(account)` | 上下文管理器，提供已授权的 YouTube API 客户端，退出时关闭连接 |
+| `verify_youtube_account(account)` | 核实频道并返回账号信息与 OAuth `scopes` |
+| `publish_video(account, video_path, title, ...)` | 上传并返回作品编号、链接、频道、隐私与预约结果 |
+| `create_upload_marker(video_path, publication_id)` | 为文件和产物生成稳定上传标记 |
+| `find_uploaded_video(account, title, upload_marker)` | 返回已上传作品及原始状态，未找到时为 `None` |
+| `open_youtube_account(account)` | 提供已授权 API 客户端的上下文管理器，退出时关闭连接 |
 
-`publish_video` 返回作品编号、链接、频道、隐私及预约结果。接口内部负责账号凭据和通用上传，调用方负责业务规则、生产清单、回执持久化、处理完成判定和播放列表编排。
+## 🎛️ 上传选项
 
-这些公开函数是调用边界。调用方不导入 `platform_api.youtube` 的私有函数或传输实现。接口不读取调用方数据库，不导入调用方模块，不包含动漫等内容业务规则。
+| 可选参数 | 默认值与用途 |
+| --- | --- |
+| `description`、`tags` | 空描述、无标签；标签使用字符串列表 |
+| `category_id`、`language` | `24`、`zh` |
+| `privacy_status` | `private`，也支持 `unlisted`、`public` |
+| `made_for_kids` | `False` |
+| `thumbnail_path`、`caption_path` | 可选封面和字幕文件 |
+| `publish_at` | 可选，带时区的未来 ISO 8601 预约时间 |
+| `publication_id` | 产物标识，与文件内容共同用于上传去重 |
+| `on_progress` | 可选上传进度回调 |
+
+## 🔎 查询已上传作品
+
+```python
+from publishing.youtube import create_upload_marker, find_uploaded_video
+
+marker = create_upload_marker("video.mp4", "daily-video-001")
+existing = find_uploaded_video(account, "今天的视频", marker)
+if existing:
+    print(existing["video_id"], existing["status"])
+```
+
+发布回执持久化、播放列表编排和内容规则由调用方管理。

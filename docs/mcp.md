@@ -1,164 +1,201 @@
-# MCP Server 说明
+<div align="center">
 
-仓库内置 `mcp/` 子包，实现了 [Model Context Protocol](https://modelcontextprotocol.io) Server，让支持 MCP 的 AI 工具**无需 shell 调用**即可直接操作 media-publisher。
+# 🤖 MCP 接入与工具手册
 
-MCP **不直接请求 HTTP**，而是通过 stdio transport 接收 tool 调用，内部 `spawn` CLI 子进程完成实际操作。
+**让 AI 助手操作账号、登录、预检和发布。**
 
-## 构建
+[🏠 安装](../README.md#-安装) · [👥 账号指南](accounts.md) · [💻 内容参数](cli.md)
 
-```bash
-cd mcp && npm install && npm run build
+</div>
+
+---
+
+## 🔌 接入客户端
+
+在仓库根目录构建：
+
+```sh
+npm --prefix mcp install
+npm --prefix mcp run build
 ```
 
-构建产物：`mcp/dist/index.js`
-
-## 配置 AI 工具
-
-将 `MEDIA_PUBLISHER_DIR` 设为本仓库根目录的绝对路径。
-
-**Claude Desktop**（`~/Library/Application Support/Claude/claude_desktop_config.json`）：
+在支持 MCP 的客户端中添加配置，将路径替换为自己的安装位置：
 
 ```json
 {
   "mcpServers": {
     "media-publisher": {
       "command": "node",
-      "args": ["<MEDIA_PUBLISHER_DIR>/mcp/dist/index.js"],
+      "args": ["D:/tools/media-publisher/mcp/dist/index.js"],
       "env": {
-        "MEDIA_PUBLISHER_DIR": "<MEDIA_PUBLISHER_DIR>"
+        "MEDIA_PUBLISHER_DIR": "D:/tools/media-publisher",
+        "MEDIA_PUBLISHER_PYTHON": "python"
       }
     }
   }
 }
 ```
 
-**Cursor / Cline**（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
+`MEDIA_PUBLISHER_PYTHON` 使用已安装发布后端的解释器；虚拟环境填对应的 Python 绝对路径。重新加载客户端的 MCP 配置后，确认连接并查看可用工具。
 
-```json
-{
-  "mcpServers": {
-    "media-publisher": {
-      "command": "node",
-      "args": ["<MEDIA_PUBLISHER_DIR>/mcp/dist/index.js"],
-      "env": {
-        "MEDIA_PUBLISHER_DIR": "<MEDIA_PUBLISHER_DIR>"
-      }
-    }
-  }
-}
-```
+## 🧰 工具导航
 
-重启 AI 工具后即可在对话中调用下方 tool。
-
-## Tool 一览
-
-| Tool | 说明 |
+| 工具 | 用途 |
 | --- | --- |
-| `configure_accounts` | 保存账号组与平台账号配置，凭据只传引用 |
-| `list_accounts` | 列出 `data/<账号组>` 里的平台账号 |
-| `login` | 为账号组扫码，或打开海外平台的系统浏览器授权 |
-| `login_status` | 查询扫码或授权结果 |
-| `start_publish` | 按账号组把多条视频一次发到多个平台，立即返回任务 |
-| `start_cancel` | 取消 YouTube、TikTok、Instagram、Facebook 指定作品的预约，立即返回任务 |
-| `poll_task` | 轮询发布任务 |
+| `configure_accounts` | 完整保存账号组与成员 |
+| `list_accounts` | 查看组及平台账号 |
+| `login` / `login_status` | 登录并查询扫码或授权状态 |
+| `start_account_check` | 发起只读登录预检 |
+| `start_publish` | 发起发布任务 |
+| `start_cancel` | 发起海外预约取消任务 |
+| `poll_task` | 查询后台任务 |
 
-账号组来自 Publisher 的 `data/accounts.json` 和 `data/<账号组>`。浏览器会话保存在 `Partitions`，海外平台使用账号对应的官方凭据。发布参数和预约由 `python -m publishing` 统一执行，官方适配器位于 `python/platform_api`。
+## 👥 配置与查询账号
 
-### start_cancel
+### configure_accounts
 
-支持 YouTube、TikTok、Instagram、Facebook。传 `account_group` 和非空 `items`，每项含 `platform`、`external_id`，同平台多账号时指定 `account_key`。`external_id` 使用发布回执中的 YouTube `video_id` 或 Zernio `post_id`。
+| 参数 | 必填 | 说明 |
+| --- | :---: | --- |
+| `groups` | ✅ | 完整账号组数组 |
+| `members` | ✅ | 完整成员数组，浏览器账号可为空 |
 
-```json
-{
-  "account_group": "demo",
-  "items": [{"platform": "youtube", "external_id": "abcdefghijk", "publish_date": "2026-12-05"}]
-}
-```
-
-`publish_date` 可选，按北京时间核对实际预约日期，不一致时拒绝取消。返回 `task_path`，用 `poll_task` 查询；完成后检查 `result.status`、`cancelled` 和 `failed`。部分失败时只重试失败项。
-
-YouTube 取消定时公开并保留私密视频；Zernio 删除预约帖子。先核实账号归属，拒绝删除包含未选账号的合并帖子，平台回读确认后才返回成功。已经公开的作品不能按预约取消。Publisher 不读取或清理调用方的业务数据库回执。
+字段格式见 [账号配置](accounts.md#-创建账号组)。这是完整替换保存，新增时同时传入需要保留的原有组和成员。返回保存的 `groups` 和 `members` 数量。
 
 ### list_accounts
 
 | 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `account_group` | 否 | 已配置的账号组。不传则列出全部账号组 |
-| `platform` | 否 | 平台过滤 |
+| --- | :---: | --- |
+| `account_group` | — | 只查询指定组，省略时列出全部启用组 |
+| `platform` | — | 按平台过滤 |
 
-### login
+结果中的 `account_groups` 包含组名、账号及官方授权错误信息。浏览器账号列表只表示已发现会话，真实登录状态使用下一步预检。
+
+## 📱 登录与预检
+
+### login / login_status
+
+| `login` 参数 | 必填 | 说明 |
+| --- | :---: | --- |
+| `platform` | ✅ | 国内用 `douyin`、`kuaishou`、`bilibili`、`wechat_channels`、`toutiao`；海外用 `youtube`、`tiktok`、`instagram`、`facebook` |
+| `account_group` | ✅ | 已配置并启用的账号组 |
+| `timeoutSec` | — | 最长等待秒数，默认 900 |
+| `force` | — | 强制刷新旧会话，默认关闭 |
+
+```mermaid
+flowchart LR
+    A[login] --> B{返回状态}
+    B --> C[waiting_scan：展示二维码]
+    B --> D[waiting_authorization：浏览器授权]
+    C --> E[login_status]
+    D --> E
+    E --> F[success]
+    F --> G[start_account_check]
+```
+
+`waiting_scan` 包含二维码图片、`qr_path` 和 `login_id`，助手将二维码展示给用户。`waiting_authorization` 提示用户完成浏览器授权。之后给 `login_status` 传入 `login_id`，直到返回 `success`；返回等待状态时继续查询。
+
+已有有效会话时，`login` 可以直接返回 `success`，此时不必再调用 `login_status`。成功后的登录任务会被清理，失效或超时返回错误。
+
+### start_account_check
+
+```json
+{"account_group": "daily", "platform": "wechat_channels"}
+```
 
 | 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `platform` | 是 | 扫码：`douyin` / `kuaishou` / `toutiao` / `wechat_channels` / `bilibili`；官方授权：`youtube` / `tiktok` / `instagram` / `facebook` |
-| `account_group` | 是 | data 中的账号组 |
-| `timeoutSec` | 否 | 等待秒数，默认 900 |
-| `force` | 否 | 登录失效时强制刷新 |
+| --- | :---: | --- |
+| `account_group` | ✅ | 要检查的组 |
+| `platform` | ✅ | `douyin`、`kuaishou`、`bilibili`、`wechat_channels`、`toutiao`、`toutiao_article`、`toutiao_micro` |
 
-扫码平台返回二维码图片。Agent 必须把 `qr_path` 发给用户。海外平台返回 `waiting_authorization`，用户在系统浏览器里完成授权。
+仅打开对应发布页并检查登录，不填写、上传或提交内容。返回后台任务，用 `poll_task` 读取：
 
-### login_status
+| 结果字段 | 用途 |
+| --- | --- |
+| `all_accounts_ready` | 为 `true` 才表示本次账号全部通过 |
+| `accounts` | 各账号状态、身份检查、发布页检查和失败原因 |
 
-| 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `login_id` | 是 | `login` 返回的 `login_id` |
+具体状态含义见 [预检结果](accounts.md#-发布前预检)。
+
+## 🚀 发布内容
 
 ### start_publish
 
-一次调用覆盖多条视频和多个平台。耗时发布在后台执行，调用后用 `poll_task` 轮询。
+| 参数 | 说明 |
+| --- | --- |
+| `account_group` | 必填，选择已配置的账号组 |
+| `platforms` + `items` | 将同一批内容分发到多个平台 |
+| `targets` | 混合发布，逐项指定平台和对应内容；与上面的形式二选一 |
+| `publish_mode` | `immediate` 或 `scheduled` |
+| `publish_at` | 立即发布用 `now`，预约用带时区的未来 ISO 8601 时间 |
+| `publish_at_by_platform` | 单独覆盖某个平台的发布时间 |
 
-| 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `account_group` | 是 | `finance` / `korean` / `chinese` |
-| `platforms` | 是 | 平台列表 |
-| `items` | 是 | 视频列表。每条至少有 `title`；浏览器平台和 YouTube 需要 `file`；TikTok、Instagram、Facebook 需要 `video_url` |
-| `publish_mode` | 否 | `immediate` 或 `scheduled`。平台没有单独时间时必填 |
-| `publish_at` | 否 | 立即发布为 `now`；预约为带时区的未来 ISO 8601 |
-| `publish_at_by_platform` | 否 | 按平台覆盖。值为 `now` 或带时区 ISO 时间 |
+内容字段、YouTube 必填选项、文章和微头条格式统一见 [JSON 发布参数](cli.md#-json-批次发布)。
 
-预约按平台处理：
-
-- 抖音、快手、头条、视频号、哔哩哔哩：转成北京时间 `YYYY-MM-DD HH:mm:ss`，必须由平台官方预约确认。
-- YouTube、TikTok、Instagram、Facebook：原样把带时区的 ISO 时间交给官方接口。
-
-示例：
+**多平台发布一条视频：**
 
 ```json
 {
-  "account_group": "finance",
-  "platforms": ["douyin", "youtube", "tiktok"],
-  "items": [
-    {
-      "file": "D:\\videos\\a.mp4",
-      "video_url": "https://example.com/a.mp4",
-      "title": "视频标题",
-      "description": "描述"
-    }
-  ],
+  "account_group": "daily",
+  "platforms": ["douyin", "bilibili", "wechat_channels"],
+  "publish_mode": "immediate",
+  "publish_at": "now",
+  "items": [{"file": "D:/素材/视频.mp4", "title": "今天的视频", "description": "分享内容", "tags": "生活 分享"}]
+}
+```
+
+**按平台分别安排时间：**
+
+```json
+{
+  "account_group": "daily",
+  "platforms": ["douyin", "bilibili"],
+  "items": [{"file": "D:/素材/视频.mp4", "title": "预约视频"}],
   "publish_at_by_platform": {
-    "douyin": "2026-10-15T20:00:00+08:00",
-    "youtube": "now",
-    "tiktok": "2026-10-15T21:00:00+08:00"
+    "douyin": "2030-01-10T18:00:00+08:00",
+    "bilibili": "now"
   }
 }
 ```
 
-### poll_task
+将日期换成平台允许预约范围内的未来时间。微头条仅支持立即发布。
+
+## ↩️ 取消预约
+
+### start_cancel
+
+```json
+{
+  "account_group": "daily",
+  "items": [{"platform": "youtube", "external_id": "abcdefghijk", "publish_date": "2030-01-10"}]
+}
+```
 
 | 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `task_path` | 是 | `start_publish` 返回的任务文件 |
+| --- | :---: | --- |
+| `account_group` | ✅ | 预约所属账号组 |
+| `items` | ✅ | 至少一条待取消作品 |
+| `items[].platform` | ✅ | `youtube`、`tiktok`、`instagram`、`facebook` |
+| `items[].external_id` | ✅ | 发布回执里的 YouTube `video_id` 或 Zernio `post_id` |
+| `items[].account_key` | 按需 | 同平台多个账号时指定 |
+| `items[].publish_date` | — | 按北京时间核对实际预约日期，不一致时不取消 |
 
-`done=true` 后看 `result.status`：`success`、`partial` 或 `failed`。`partial` 时 `published` 和 `failed` 都会保留。
+YouTube 取消定时公开并保留私密视频；Zernio 删除预约帖子。操作前核实账号归属，包含未选账号的合并帖子不会被删除，已经公开的作品不能作为预约取消。
 
-## 登录说明
+## 📊 查询任务
 
-- 发布前用 `list_accounts` 确认账号组里有目标平台。
-- 抖音、快手、头条、视频号未登录时调用 `login`，把二维码发给用户，再用 `login_status` 等到 `success`。
-- YouTube、TikTok、Instagram、Facebook 未登录时同样调用 `login`，用户在弹出的浏览器里授权。
-- 登录数据写入 `data/<账号组>`。
+### poll_task
 
+将预检、发布或取消工具返回的 `task_path` 传入：
 
-## 相关文档
+```json
+{"task_path": "工具返回的任务路径"}
+```
 
-- [CLI 说明](./cli.md)
+| 字段 | 怎么看 |
+| --- | --- |
+| `done` | `false` 时继续查询，`true` 时任务结束 |
+| `status` | 后台任务状态；`failed` 时查看 `error` |
+| `progress` | 当前执行进度 |
+| `result` | 工具的业务结果 |
+
+任务成功执行后还需看业务结果：预检看 `all_accounts_ready`；发布和取消看 `result.status`（`success` / `partial` / `failed`）。部分失败时，按 `failed` 中的条目处理；成功条目分别保存在 `published` 或 `cancelled`。

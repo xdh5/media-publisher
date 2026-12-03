@@ -1,115 +1,33 @@
-# media-publisher
+<div align="center">
 
-独立的发布 CLI 和 MCP，支持账号管理、登录、视频、头条文章和微头条发布。
+# 💻 CLI 使用手册
 
-## 安装
+**视频、文章、微头条，按命令精确发布。**
 
-Node.js 20、Python 3.10 以上。在 Publisher 根目录执行：
+[🏠 安装](../README.md#-安装) · [👥 登录与预检](accounts.md) · [🤖 MCP 手册](mcp.md)
 
-```powershell
-npm install
-npm run build:dir
-python -m pip install ./python
-```
+</div>
 
-下文 `media-publisher` 可替换为 `npx electron .`。Python 命令在 Publisher 根目录运行，或设置 `MEDIA_PUBLISHER_DIR`。
+---
 
-## 平台码
+## 🧭 选择平台
+
+下文 `media-publisher` 使用源码时替换为 `npx electron . --`。命令在 Publisher 根目录运行；其他位置运行时设置 `MEDIA_PUBLISHER_DIR`。
 
 | 平台 | 平台码 |
 | --- | --- |
-| 抖音 | dy / douyin |
-| 快手 | ks / kuaishou |
-| 视频号 | sph / wechat_channels |
-| B站 | blbl / bilibili |
-| 头条 | tt / toutiao |
-| YouTube | youtube / yt / ytb |
-| TikTok | tiktok / tk |
-| Instagram | instagram / ig / ins |
-| Facebook | facebook / fb |
+| 抖音 | `dy` / `douyin` |
+| 快手 | `ks` / `kuaishou` |
+| 视频号 | `sph` / `wechat_channels` |
+| B站 | `blbl` / `bilibili` |
+| 头条视频 | `tt` / `toutiao` |
+| 头条文章、微头条 | JSON 目标为 `toutiao_article`、`toutiao_micro`，CLI 专用命令见下文 |
+| YouTube | `youtube` / `yt` / `ytb` |
+| TikTok | `tiktok` / `tk` |
+| Instagram | `instagram` / `ig` / `ins` |
+| Facebook | `facebook` / `fb` |
 
-## 账号
-
-账号组使用小写字母开头的字母、数字或下划线，最长64位。
-
-| 文件 | 内容 |
-| --- | --- |
-| data/accounts.json | 账号组、账号和凭据引用 |
-| data/credentials.json | 官方接口凭据 |
-| data/账号组/Partitions/ | 浏览器会话 |
-| data/账号组/.env | 官方登录写入的凭据 |
-
-accounts.json 示例：
-
-```json
-{
-  "groups": [{"code":"demo","name":"demo"}],
-  "members": [{
-    "group_code":"demo", "platform":"youtube", "account_key":"demo_youtube",
-    "connector_account_id":"频道ID", "platform_account_id":"频道ID",
-    "credential_ref":"google", "enabled":true
-  }]
-}
-```
-
-浏览器账号的 members 可为空。credentials.json 示例：
-
-```json
-{
-  "google":{"client_id":"客户端ID","client_secret":"客户端密钥","refresh_token":"刷新令牌"},
-  "social":{"api_key":"Zernio密钥"}
-}
-```
-
-```powershell
-Get-Content -Raw -Encoding utf8 ./accounts.json | python -m publishing configure-accounts
-python -m publishing groups
-python -m publishing accounts --group demo --platform youtube
-python -m publishing platform douyin
-```
-
-configure-accounts 完整替换账号目录。
-
-## 取消预约
-
-将包含 `account_group` 和 `items` 的请求保存为本地 JSON，再执行：
-
-```powershell
-Get-Content -Raw -Encoding utf8 ./cancel-request.json | python -m publishing cancel
-```
-
-每项指定 `platform`、真实 `external_id`，多账号时指定 `account_key`；可用 `publish_date` 核对北京时间预约日期。仅支持 YouTube、TikTok、Instagram、Facebook，参数及结果见 [取消预约 MCP](mcp.md#start_cancel)。取消不会清理调用方数据库。
-
-## 登录与预检
-
-```powershell
-media-publisher cli login -p dy --phone demo --save-qr-png ./login.png
-media-publisher cli login -p youtube --phone demo --client-secret ./client_secret.json
-media-publisher cli accounts --phone demo --platforms dy,ks,sph --json
-media-publisher cli accounts --phone demo --official --json
-```
-
-| 参数 | 说明 |
-| --- | --- |
-| -p、--platform | 平台码，浏览器扫码支持 dy、sph、ks、tt、blbl |
-| --phone | 账号组 |
-| --partition | 完整浏览器分区，仍须提供账号组 |
-| --show、--hide | 请求显示或隐藏窗口，实际行为由平台决定 |
-| --no-terminal-qr | 不向终端输出二维码 |
-| --save-qr-png 路径 | 保存二维码图片 |
-| --timeout-sec 秒数 | 登录等待上限，默认900秒 |
-| --force | 刷新旧登录会话 |
-| --puppeteer-headless | 抖音使用系统 Chrome/Chromium 无头登录 |
-| --client-secret 文件 | Google OAuth 客户端 JSON |
-| --api-key 密钥 | Zernio API Key |
-| --profile ID | Zernio 资料 ID |
-| -h、--help | 帮助 |
-
-accounts 参数：`--phone`、`-p/--platform`、`--platforms`（逗号分隔）、`--official`、`--logged-in`、`--logged-out`、`--json`、`-h/--help`。platforms 与 platform、official 互斥；logged-in 与 logged-out 互斥。
-
-五个浏览器平台同时检查客户端身份响应与发布页。`checks.identity`、`checks.publishPage` 分别返回两项结果。身份判断读取业务状态及用户字段，不仅看 HTTP 状态码；缺失响应、解析失败和页面异常不会作为已登录放行。身份有效但页面异常时报告检查异常，不要求重复登录。
-
-## 浏览器视频
+## 🎬 浏览器视频
 
 ```powershell
 media-publisher cli publish -p dy --phone demo --file D:/video.mp4 --title "标题" --tags "成长 职场" --ai-chapters
@@ -132,7 +50,7 @@ media-publisher cli publish -p blbl --phone demo --file D:/video.mp4 --title "�
 | --portrait-cover 路径 | 抖音或视频号3:4封面 |
 | --widescreen-cover 路径 | B站16:9个人空间封面 |
 | --category 分区 | B站分区，不传保留页面默认值 |
-| --ai-chapters | 抖音、B站智能章节，不传不主动启用 |
+| --ai-chapters | 抖音智能章节，不传不主动启用 |
 | --declare-original | 视频号原创声明，不传不主动勾选 |
 | --generate-image-text true/false | 头条生成图文，不传不主动修改页面状态 |
 | --system-cover-index 整数 | 头条系统候选封面索引，从0开始 |
@@ -150,7 +68,7 @@ media-publisher cli publish -p blbl --phone demo --file D:/video.mp4 --title "�
 
 XLSX 首个工作表列为：文件名、标题、标签、描述、短标题、创作声明。文件名和标题必填，标签用逗号分隔。
 
-## 官方平台视频
+## 🌐 官方平台视频
 
 ```powershell
 media-publisher cli publish -p youtube --phone demo --account-id demo_youtube --file D:/video.mp4 --title "标题" --privacy public
@@ -176,7 +94,7 @@ media-publisher cli publish -p tiktok --phone demo --account-id <账号ID> --vid
 
 YouTube 使用 Google API，TikTok、Instagram、Facebook 使用 Zernio。也可用 `python -m platform_api.cli publish`；查询官方账号用 `python -m platform_api.cli accounts --group demo`。
 
-## 头条
+## 📝 头条
 
 ```powershell
 media-publisher cli publish-toutiao-video --phone demo --file D:/video-request.json
@@ -209,7 +127,7 @@ media-publisher cli publish-toutiao-micro --phone demo --file D:/micro-request.j
 
 正文图片相对于正文 JSON。output_dir 须已存在。视频和文章支持 `--publish-at`；专用命令不接受 `--draft`。回执写入 output_dir 下的 `toutiao-类型-publication.json`。
 
-## JSON 批次发布
+## 📦 JSON 批次发布
 
 ```powershell
 Get-Content -Raw -Encoding utf8 ./request.json | python -m publishing publish
@@ -242,11 +160,13 @@ Get-Content -Raw -Encoding utf8 ./request.json | python -m publishing publish
 | publication_id、client_ref | 去重标识、跟踪标识 |
 | youtube_options | privacy_status、category_id、language、made_for_kids，YouTube 必填 |
 
-## 浏览器超时日志
+文章发布必须提供 `article_path`、`output_dir` 及布尔值 `quote_ai`、`first_publish`、`sync_micro`；微头条必须提供 `text`、`image_path`、`output_dir` 和布尔值 `quote_ai`。
+
+## 🔎 查看诊断
 
 页面连续10分钟无进展时，保存 Electron 截图和阶段诊断到 `logs/publish-stalls/`，关闭本条窗口并返回失败；单条 CLI 进程退出，批次继续下一条。截图失败时在 diagnostic.json 记录原因。已提交但结果不明的条目须核对回执后再重发。
 
-## 其他 CLI
+## 🔑 OAuth 辅助命令
 
 ```powershell
 python -m platform_api.oauth --client-secret ./client_secret.json --output ./token.json
@@ -256,27 +176,17 @@ python -m platform_api.oauth --configure-env ./data/demo/.env --token-file ./tok
 
 OAuth 参数：`--client-secret`、`--output`、`--inspect-token`、`--configure-env`、`--token-file`、`--account`（写配置时必填）、`--channel-id`、`--channel-title`、`--port`（默认18765）、`--callback`。授权使用系统默认浏览器；无法自动打开时，可手动打开终端输出的链接。
 
-## MCP
+## ↩️ 取消预约
+
+把 [取消预约请求](mcp.md#-取消预约)保存为 `cancel-request.json`，执行：
 
 ```powershell
-cd mcp
-npm install
-npm run build
-node dist/index.js
+Get-Content -Raw -Encoding utf8 ./cancel-request.json | python -m publishing cancel
 ```
 
-| 工具 | 参数 |
-| --- | --- |
-| configure_accounts | groups、members |
-| list_accounts | account_group、platform，可选 |
-| login | platform、account_group，可选 timeoutSec、force |
-| login_status | login_id |
-| start_publish | 与 JSON 批次发布相同 |
-| poll_task | task_path |
+请求字段及结果以 MCP 手册为准，CLI 和 MCP 使用同一套取消能力。
 
-宿主以 stdio 启动 `node <绝对路径>/mcp/dist/index.js`，设置 MEDIA_PUBLISHER_DIR、MEDIA_PUBLISHER_PYTHON。发布后轮询返回的 task_path。
-
-## 环境变量
+## ⚙️ 环境变量
 
 | 变量 | 用途 |
 | --- | --- |
@@ -288,7 +198,3 @@ node dist/index.js
 | MEDIA_PUBLISHER_TIMEOUT_SECONDS | 执行器等待上限，默认14520秒 |
 | PUPPETEER_EXECUTABLE_PATH | 无头抖音浏览器路径 |
 | YOUTUBE_FALLBACK_PROXY | YouTube 超时代理，默认本机7897；空值禁用 |
-
-## 许可
-
-感谢 [MatrixMedia](https://github.com/hanliang97/MatrixMedia)。许可证：[GPL-2.0-only](../LICENSE)。

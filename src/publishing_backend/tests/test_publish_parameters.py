@@ -123,7 +123,7 @@ class PublishParametersTest(unittest.TestCase):
             self.assertTrue((Path(directory) / "data" / "accounts.json").is_file())
 
     def test_generated_arguments_are_accepted_by_real_cli_parser(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         temporary = tempfile.TemporaryDirectory(prefix="publisher-cli-")
         self.addCleanup(temporary.cleanup)
         module_root = Path(temporary.name)

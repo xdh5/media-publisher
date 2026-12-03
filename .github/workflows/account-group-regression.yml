@@ -34,9 +34,9 @@ jobs:
         run: |
           npm ci
           npm --prefix mcp ci
-          python -m pip install ./python
+          python -m pip install ./src/publishing_backend
       - name: 检查账号组、凭据隔离和发布参数
-        run: python -m unittest discover -s python/tests -v
+        run: python -m unittest discover -s src/publishing_backend/tests -v
       - name: 检查原生会话入口和锁行为
         run: npm run test:accounts
       - name: 检查 MCP 主流程

@@ -24,11 +24,11 @@ function pythonArgs(args) {
   return { command, args: ["-m", "platform_api.cli", ...args] };
 }
 
-/** 调用 python/platform_api，返回解析后的 JSON。 */
+/** 调用 src/publishing_backend/platform_api，返回解析后的 JSON。 */
 export function runOfficialPython(args) {
   const root = resolveMatrixRoot();
   const spec = pythonArgs(args);
-  const pythonDir = path.join(root, "python");
+  const pythonDir = path.join(root, "src", "publishing_backend");
   const currentPath = process.env.PYTHONPATH;
   const result = spawnSync(spec.command, spec.args, {
     cwd: root,

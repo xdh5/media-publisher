@@ -1,8 +1,16 @@
-# 配置 Google OAuth 客户端 JSON
+<div align="center">
 
-用于 Publisher 的 YouTube 官方登录。先按仓库 README 完成安装和构建。
+# 🔑 Google OAuth 客户端配置
 
-## 1. 创建项目与客户端
+**准备 YouTube 官方授权所需的桌面客户端 JSON。**
+
+[🏠 安装](../../../../README.md#-安装) · [👥 完成账号授权](../../../../docs/accounts.md#-海外平台授权)
+
+</div>
+
+---
+
+## ① 创建客户端
 
 1. 打开 [Google Cloud 控制台](https://console.cloud.google.com/)，创建或选择项目。
 2. 在「API 和服务 → 库」启用 **YouTube Data API v3**。
@@ -10,15 +18,11 @@
 4. 在「Clients → 创建客户端」选择 **Desktop app（桌面应用）**，填写名称并创建。不要选择服务账号或 Web 应用。
 5. 下载客户端 JSON，保存到 Publisher 的 `data/google-oauth-client.json`。文件应包含 `installed.client_id` 和 `installed.client_secret`；无需手工编写。
 
-## 2. 登录并绑定频道
+## ② 完成授权
 
-在 Publisher 根目录执行，将 `demo` 换成自己的账号组：
+客户端 JSON 保存后，按 [账号授权步骤](../../../../docs/accounts.md#youtube)登录并绑定目标频道。
 
-```powershell
-npx electron . cli login -p youtube --phone demo --client-secret ./data/google-oauth-client.json
-```
-
-程序打开系统浏览器。登录目标 Google 账号、选择目标频道并允许授权。程序使用本机 `http://127.0.0.1:18765/` 接收回调，桌面客户端无需手工登记这个回调地址；浏览器和 Publisher 应在同一台电脑运行。
+授权回调使用本机 `http://127.0.0.1:18765/`，桌面客户端无需手工登记该地址；浏览器与 Publisher 在同一台电脑运行。
 
 当前请求的权限为：
 
@@ -28,13 +32,7 @@ https://www.googleapis.com/auth/youtube.readonly
 https://www.googleapis.com/auth/youtube.force-ssl
 ```
 
-成功后，客户端信息、频道 ID 和令牌保存到 `data/demo/.env`。核对终端显示的频道名称和 ID，再执行只读账号检查：
-
-```powershell
-npx electron . cli accounts --phone demo --platform youtube --official --json
-```
-
-## 3. 常见问题
+## ❓ 常见问题
 
 | 提示或现象 | 处理 |
 | --- | --- |
