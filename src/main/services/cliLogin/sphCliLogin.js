@@ -28,7 +28,6 @@ import { applyAccountProxyForTask } from "../proxyConfig.js";
 import { probeRealPublishSession } from "../publishSessionProbe.js";
 import { prepareBrowserAccountProfile } from "../browserAccountProfile.js";
 import {
-  CLI_LOGIN_QR_FIRST_DELAY_MS,
   CLI_LOGIN_QR_REFRESH_MS,
 } from "./cliLoginQrRefresh.js";
 
@@ -145,9 +144,10 @@ async function paintSphLoginQr(page, opts) {
   if (process.stdout.isTTY) {
     await writeSphLoginQrToStdout(image, {
       partitionLabel: opts.partitionLabel,
-      srcHint: "（iframe 截图）",
+      srcHint: "（XPath 图片）",
     });
   }
+  return true;
 }
 
 /**
@@ -214,6 +214,7 @@ export async function runSphCliLogin({
     let pollTimer = null;
     let qrTimer = null;
     let deadlineTimer = null;
+    let firstQrTimer = null;
     let verifying = false;
     /** @type {import("electron").BrowserWindow | null} */
     let win = null;
@@ -224,6 +225,7 @@ export async function runSphCliLogin({
       if (pollTimer) clearInterval(pollTimer);
       if (qrTimer) clearInterval(qrTimer);
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (firstQrTimer) clearTimeout(firstQrTimer);
 
       // 登录成功时，先将 Cookie / Storage 刷盘，再关窗口
       // 否则新 BrowserWindow 读同一 partition 时可能拿不到最新数据
@@ -337,8 +339,6 @@ export async function runSphCliLogin({
         );
       }
 
-      // 等待重定向后的登录页 + iframe 加载完成
-      await new Promise((r) => setTimeout(r, 8000));
 
       if (visibleWin) {
         win.focus();
@@ -370,12 +370,13 @@ export async function runSphCliLogin({
             .catch(() => false)
             .finally(() => paintSphLoginQr(piePage, paintOpts).catch(() => {}));
         }, CLI_LOGIN_QR_REFRESH_MS);
-        // 首次延迟稍长，等 iframe 加载
-        setTimeout(() => {
-          if (!settled && piePage) {
-            paintSphLoginQr(piePage, paintOpts).catch(() => {});
-          }
-        }, CLI_LOGIN_QR_FIRST_DELAY_MS);
+        // 二维码元素出现后立即保存，尚未加载时继续等待元素。
+        const captureFirstQr = async () => {
+          if (settled || !piePage) return;
+          const ready = await paintSphLoginQr(piePage, paintOpts).catch(() => false);
+          if (!ready && !settled) firstQrTimer = setTimeout(captureFirstQr, 250);
+        };
+        void captureFirstQr();
       } else if (visibleWin) {
         console.log("请在浏览器窗口中完成视频号登录。partition:", part);
       }

@@ -94,14 +94,16 @@ function readQrImage(filePath: string): McpContent | null {
   }
 }
 
-function stopSession(loginId: string): void {
+async function stopSession(loginId: string): Promise<void> {
   const session = sessions.get(loginId);
   if (!session) {
     return;
   }
   try {
     if (session.exitCode === null) {
+      const closed = new Promise<void>(resolve => session.child.once("close", () => resolve()));
       stopCliProcess(session.child);
+      await closed;
     }
   } catch {
     /* ignore */
@@ -128,6 +130,7 @@ function payload(session: LoginSession, status: string, extra: Record<string, un
     platform: session.platform,
     account_group: session.accountGroup,
     qr_path: session.qrPath,
+    qr_updated_at: fs.existsSync(session.qrPath) ? fs.statSync(session.qrPath).mtime.toISOString() : null,
     message:
       status === "waiting_scan"
         ? "请把返回的二维码图片发给用户，用对应 App 扫码。扫完后调用 login_status。"
@@ -145,7 +148,7 @@ export const loginTool: Tool = {
   name: "login",
   description:
     "为 data 账号组登录平台。抖音、快手、头条、视频号返回扫码二维码；YouTube、TikTok、Instagram、Facebook 打开系统浏览器授权。" +
-    "扫码时必须把 qr_path 写进回复里的图片和文件链接。授权或扫码完成后用 login_status 查询，直到 success 再 start_publish。",
+    "扫码时必须把 qr_path 写进回复里的图片和文件链接。二维码过期先调用 login_status 获取后台自动刷新的图片，已有扫码任务时不要重启登录。授权或扫码完成后用 login_status 查询，直到 success 再 start_publish。",
   inputSchema: {
     type: "object",
     properties: {
@@ -163,7 +166,7 @@ export const loginTool: Tool = {
       },
       force: {
         type: "boolean",
-        description: "检测到假在线或登录失效时设为 true，强制刷新旧会话并返回新二维码",
+        description: "确认登录失效且需要清除旧会话时设为 true；二维码过期使用 login_status 读取新图",
       },
     },
     required: ["platform", "account_group"],
@@ -187,16 +190,25 @@ export const loginStatusTool: Tool = {
 };
 
 export async function handleLogin(args: Record<string, unknown>): Promise<McpContent[]> {
-  const spec = await asLoginPlatform(args.platform);
+  const startedAt = Date.now();
+  const requestedPlatform = asNonEmpty(args.platform, "platform");
+  const requestedGroup = asNonEmpty(args.account_group, "account_group").toLowerCase();
+  const force = args.force === true;
+  const existing = sessions.get(makeLoginId(requestedPlatform, requestedGroup));
+  if (existing && existing.exitCode === null && !force) {
+    return handleLoginStatus({ login_id: existing.loginId });
+  }
+  const [spec, accountGroup] = await Promise.all([
+    asLoginPlatform(requestedPlatform), requireDataGroup(requestedGroup),
+  ]);
+  const validatedAt = Date.now();
   const platform = spec.code;
-  const accountGroup = await requireDataGroup(asNonEmpty(args.account_group, "account_group"));
   const timeoutSec =
     typeof args.timeoutSec === "number" && Number.isFinite(args.timeoutSec)
       ? Math.max(30, Math.floor(args.timeoutSec))
       : 900;
-  const force = args.force === true;
   const loginId = makeLoginId(platform, accountGroup);
-  stopSession(loginId);
+  await stopSession(loginId);
 
   const qrFile = qrPathFor(loginId);
   try {
@@ -271,13 +283,15 @@ export async function handleLogin(args: Record<string, unknown>): Promise<McpCon
     if (image) {
       return withQr(
         session,
-        JSON.stringify(payload(session, "waiting_scan"))
+        JSON.stringify(payload(session, "waiting_scan", {
+          timings_ms: { validation: validatedAt - startedAt, browser_and_qr: Date.now() - validatedAt, total: Date.now() - startedAt },
+        }))
       );
     }
     await sleep(400);
   }
 
-  stopSession(loginId);
+  await stopSession(loginId);
   throw new Error(
     "90 秒内没有截到登录二维码。请确认本机可运行矩媒 cli login，或让用户在 GUI 里登录。"
   );

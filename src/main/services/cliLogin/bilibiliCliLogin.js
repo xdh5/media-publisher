@@ -20,17 +20,19 @@ export async function runBilibiliCliLogin({ partition, show, timeoutMs, saveQrPn
     if (ptConfig.哔哩哔哩.useragent) win.webContents.setUserAgent(ptConfig.哔哩哔哩.useragent);
     page = await pie.getPage(browser, win);
     prepareBrowserAccountProfile(page, '哔哩哔哩');
-    await page.goto(ptConfig.哔哩哔哩.upload, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    console.log('B站登录预检页：' + page.url());
-    const initial = await probeRealPublishSession(page, '哔哩哔哩', 10000);
-    if (initial.ok) { console.log('B站真实投稿页已登录'); return 0; }
-    if (!initial.loginRequired) throw new Error(initial.reason);
+    const startedAt = Date.now();
+    if (!force) {
+      await page.goto(ptConfig.哔哩哔哩.upload, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      console.log('B站登录预检页：' + page.url());
+      const initial = await probeRealPublishSession(page, '哔哩哔哩', 10000);
+      if (initial.ok) { console.log('B站真实投稿页已登录'); return 0; }
+      if (!initial.loginRequired) throw new Error(initial.reason);
+    }
     await page.goto('https://passport.bilibili.com/login', { waitUntil: 'domcontentloaded' });
-    console.log('B站扫码页：' + page.url());
-
+    console.log(`B站扫码页已就绪，耗时 ${Date.now() - startedAt} 毫秒`);
 
     const deadline = Date.now() + timeoutMs;
-    let lastCapture = 0;
+    let lastSource = "";
     while (Date.now() < deadline && !win.isDestroyed()) {
       try {
       if (!page.url().includes('passport.bilibili.com')) {
@@ -42,16 +44,19 @@ export async function runBilibiliCliLogin({ partition, show, timeoutMs, saveQrPn
       }
       const [refresh] = await page.$x("//*[not(*) and normalize-space(.)='点击刷新']");
       if (refresh) await refresh.evaluate(e => e.click());
-      if (saveQrPngPath && Date.now() - lastCapture > 15000) {
+      if (saveQrPngPath) {
         for (const xpath of [BILIBILI_REALNAME_QR_XPATH, BILIBILI_LOGIN_QR_XPATH]) {
           const [qr] = await page.$x(xpath);
           if (!qr) continue;
           fs.mkdirSync(path.dirname(path.resolve(saveQrPngPath)), { recursive: true });
           const source = await qr.evaluate(element => element.tagName === 'CANVAS' ? element.toDataURL('image/png') : element.src);
-          if (!source.startsWith('data:image/')) throw new Error('B站二维码尚未生成内嵌图片');
+          if (!source.startsWith('data:image/')) continue;
+          if (source === lastSource) break;
           fs.writeFileSync(path.resolve(saveQrPngPath), Buffer.from(source.slice(source.indexOf(',') + 1), 'base64'));
           console.log(`BILIBILI_QR_PNG ${path.resolve(saveQrPngPath)} XPath=${xpath}`);
-          lastCapture = Date.now(); break;
+          lastSource = source;
+          console.log(`B站二维码已更新，耗时 ${Date.now() - startedAt} 毫秒`);
+          break;
         }
       }
       } catch (error) {
