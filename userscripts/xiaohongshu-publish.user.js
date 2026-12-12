@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.2.0
-// @description  使用当前网页账号发布图文或批量视频，支持官方定时发布、操作停顿和分批休息。
+// @version      1.3.0
+// @description  使用当前网页账号发布批量视频，支持话题标签、可选官方预约、操作停顿和分批休息。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
 // @sandbox      raw
@@ -204,65 +204,100 @@
     element.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function fillContent(element, text) {
+  function insertEditorText(element, text) {
     element.focus();
     const selection = window.getSelection();
     const range = document.createRange();
     range.selectNodeContents(element);
+    range.collapse(false);
     selection.removeAllRanges();
     selection.addRange(range);
     if (!document.execCommand('insertText', false, text)) {
-      throw new Error('正文编辑器未接受输入，请检查网页编辑器。');
+      throw new Error('话题编辑器未接受输入，请检查网页编辑器。');
     }
     element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-    element.blur();
+  }
+
+  function parseHashtags(value) {
+    const tags = [...new Set(value.split(/[\s#,，;；]+/).filter(Boolean))];
+    if (tags.length > 10) throw new Error('每条视频最多填写 10 个 hashtag。');
+    return tags;
+  }
+
+  function insertedHashtags() {
+    return [...contentEditor().querySelectorAll('a[data-topic]')]
+      .map(element => JSON.parse(element.getAttribute('data-topic')).name.replace(/^#/, ''));
+  }
+
+  function hashtagsMatch(tags) {
+    const actual = insertedHashtags();
+    return actual.length === tags.length && actual.every((tag, index) => tag === tags[index]);
+  }
+
+  function topicCandidate(tag) {
+    return pageElements('#creator-editor-topic-container .item')
+      .find(element => visible(element)
+        && element.querySelector('.name')?.textContent.trim().replace(/^#/, '') === tag);
+  }
+
+  async function fillHashtags(tags) {
+    if (contentEditor().innerText.trim()) throw new Error('话题编辑区已有内容，请检查空白发布页。');
+    for (let index = 0; index < tags.length; index += 1) {
+      const tag = tags[index];
+      await actionPause(`添加话题 #${tag} 前停顿`);
+      insertEditorText(contentEditor(), '#');
+      await pause(0.25, '等待话题联想');
+      insertEditorText(contentEditor(), tag);
+      await waitFor(() => topicCandidate(tag), `查找同名话题 #${tag}`, 15000);
+      await actionPause(`选择话题 #${tag} 前停顿`);
+      const candidate = topicCandidate(tag);
+      if (!candidate) throw new Error(`话题候选已变化：#${tag}，已停止。`);
+      candidate.click();
+      await waitFor(() => hashtagsMatch(tags.slice(0, index + 1)), `确认话题 #${tag}`, 10000);
+      insertEditorText(contentEditor(), ' ');
+    }
+    contentEditor().blur();
   }
 
   function validateJob(job) {
-    const { files, title, content, mode, scheduleAt } = job;
+    const { video, title, scheduleAt } = job;
     if (scheduleAt) validateSchedule(scheduleAt);
-    if (!title || !content || !files.length) throw new Error('请填写每篇笔记的标题、正文并选择素材。');
+    if (!title || !video) throw new Error('请选择视频并填写每条视频的标题。');
     if ([...title].length > 20) throw new Error(`标题超过 20 个字符：${title}`);
-    const requiredType = mode === 'video' ? 'video/' : 'image/';
-    if (files.some(file => !file.type.startsWith(requiredType)) || (mode === 'video' && files.length !== 1)) {
-      throw new Error(mode === 'video' ? '每篇视频笔记需要一个视频。' : '图文模式请选择图片。');
-    }
+    if (!video.type.startsWith('video/')) throw new Error(`请选择视频文件：${video.name}`);
   }
 
   async function publish(job) {
-    const { files, title, content, mode, scheduleAt } = job;
+    const { video, title, tags, scheduleAt } = job;
     const scheduled = Boolean(scheduleAt);
     validateJob(job);
     if (!location.pathname.startsWith('/publish/publish')) throw new Error('请先打开小红书创作中心的发布页面。');
     if (submitted) throw new Error('本页已点击过发布。请先核实平台结果，发布下一篇时重新打开发布页。');
     if (titleInput() || contentEditor()) throw new Error('当前页面已有编辑内容，请重新打开空白发布页后开始。');
     status('正在检查当前发布页和登录状态……');
-    const tabText = mode === 'video' ? '上传视频' : '上传图文';
     const tab = await waitFor(() => pageElements('.creator-tab, [role="tab"], .tab-item')
-      .find(element => visible(element) && element.textContent.trim() === tabText), '查找发布类型');
+      .find(element => visible(element) && element.textContent.trim() === '上传视频'), '查找视频发布入口');
     await actionPause('切换发布类型前停顿');
     tab.click();
     const upload = await waitFor(() => pageElements('input[type="file"]')
       .find(element => {
         const accept = (element.accept || '').toLowerCase();
-        return !element.disabled && (mode === 'video' ? /video|mp4|mov/.test(accept) : /image|jpg|jpeg|png|webp/.test(accept));
+        return !element.disabled && /video|mp4|mov/.test(accept);
       }), '查找素材上传入口');
     // 文件来自用户主动选择，交给当前页面原有上传控件处理。
     await actionPause('上传素材前停顿');
     status('当前发布页可用。正在上传素材，请保持页面打开……');
     const transfer = new DataTransfer();
-    files.forEach(file => transfer.items.add(file));
+    transfer.items.add(video);
     upload.files = transfer.files;
     upload.dispatchEvent(new Event('change', { bubbles: true }));
     await waitFor(() => titleInput() && contentEditor(), '等待素材处理和编辑器', 15 * 60 * 1000);
-    status('正在填写标题和正文……');
+    status('正在填写标题和 hashtag……');
     await actionPause('填写标题前停顿');
     fillTitle(titleInput(), title);
-    await actionPause('填写正文前停顿');
-    fillContent(contentEditor(), content);
-    const normalize = text => text.replace(/\s+/g, ' ').trim();
-    if (titleInput().value !== title || normalize(contentEditor().innerText) !== normalize(content)) {
-      throw new Error('页面内容与填写内容不一致，已停止，请检查标题和正文。');
+    await fillHashtags(tags);
+    if (titleInput().value !== title || !hashtagsMatch(tags)) {
+      throw new Error('页面内容与填写内容不一致，已停止，请检查标题和 hashtag。');
     }
     status('正在等待素材上传完成……');
     await waitFor(() => {
@@ -278,8 +313,8 @@
     await actionPause('提交发布前停顿');
     controller.signal.throwIfAborted();
     interruption();
-    if (titleInput()?.value !== title || normalize(contentEditor()?.innerText || '') !== normalize(content)) {
-      throw new Error('上传处理后页面内容发生变化，已停止，请检查标题和正文。');
+    if (titleInput()?.value !== title || !contentEditor() || !hashtagsMatch(tags)) {
+      throw new Error('上传处理后页面内容发生变化，已停止，请检查标题和 hashtag。');
     }
     if (scheduled) {
       validateSchedule(scheduleAt);
@@ -303,15 +338,14 @@
     const container = panel.querySelector('[data-queue]');
     container.replaceChildren();
     const files = [...panel.querySelector('[data-files]').files];
-    if (panel.querySelector('[data-mode]').value !== 'video' || files.length < 2) return;
     files.forEach((file, index) => {
       const row = document.createElement('fieldset');
       row.dataset.queueIndex = index;
       row.style.cssText = 'margin:8px 0;min-width:0';
       row.innerHTML = `<legend></legend>
         <label>标题<input data-job-title style="box-sizing:border-box;width:100%"></label>
-        <label>正文<textarea data-job-content rows="3" style="box-sizing:border-box;width:100%" placeholder="留空沿用上方正文"></textarea></label>
-        <label>预约时间（北京时间，仅定时发布使用，留空沿用上方时间）<input data-job-schedule type="datetime-local" step="60" style="width:100%"></label>
+        <label>Hashtag（可选）<input data-job-hashtags style="box-sizing:border-box;width:100%" placeholder="#旅行 #生活"></label>
+        <label>预约时间（北京时间，可选，留空立即发布）<input data-job-schedule type="datetime-local" step="60" style="width:100%"></label>
         <span data-job-result>待发布</span>`;
       row.querySelector('legend').textContent = `${index + 1}. ${file.name}`;
       row.querySelector('[data-job-title]').value = [...file.name.replace(/\.[^.]+$/, '')].slice(0, 20).join('');
@@ -321,23 +355,16 @@
 
   function readJobs() {
     const files = [...panel.querySelector('[data-files]').files];
-    const mode = panel.querySelector('[data-mode]').value;
-    const content = panel.querySelector('[data-content]').value.trim();
-    const scheduled = panel.querySelector('[data-publish-mode]').value === 'scheduled';
-    const scheduleAt = scheduled ? panel.querySelector('[data-schedule-at]').value : '';
     const rows = [...panel.querySelectorAll('[data-queue-index]')];
-    const jobs = rows.length ? rows.map((row, index) => ({
-      files: [files[index]], mode,
+    const jobs = rows.map((row, index) => ({
+      video: files[index],
       title: row.querySelector('[data-job-title]').value.trim(),
-      content: row.querySelector('[data-job-content]').value.trim() || content,
-      scheduleAt: scheduled ? row.querySelector('[data-job-schedule]').value || scheduleAt : '',
+      tags: parseHashtags(row.querySelector('[data-job-hashtags]').value),
+      scheduleAt: row.querySelector('[data-job-schedule]').value,
       result: row.querySelector('[data-job-result]'),
-    })) : [{ files, mode, content, scheduleAt, title: panel.querySelector('[data-title]').value.trim() }];
-    jobs.forEach(job => {
-      if (scheduled) validateSchedule(job.scheduleAt);
-      validateJob(job);
-    });
-    return jobs.filter(job => !job.files.every(file => completedFiles.has(file)));
+    }));
+    jobs.forEach(validateJob);
+    return jobs.filter(job => !completedFiles.has(job.video));
   }
 
   async function runQueue(jobs) {
@@ -351,7 +378,7 @@
         if (job.result) job.result.textContent = submitted ? '已提交，需核实结果' : '已停止';
         throw error;
       }
-      job.files.forEach(file => completedFiles.add(file));
+      completedFiles.add(job.video);
       if (job.result) job.result.textContent = job.scheduleAt ? '官方预约已提交' : '平台提示发布成功';
       if (index === jobs.length - 1) break;
       await randomPause(pacing.videoMin, pacing.videoMax, '两条视频之间休息');
@@ -380,14 +407,9 @@
     panel.innerHTML = `
       <strong>小红书本地发布</strong>
       <details open><summary>使用当前网页登录的账号</summary>
-        <p>视频可多选并逐条编辑；多张图片合成一篇图文。点击开始后自动依次提交。</p>
+        <p>视频可多选，每条填写标题、hashtag 和可选预约时间。点击开始后自动依次提交。</p>
         <a href="/publish/publish?source=official" target="_self">打开空白发布页</a>
-        <label style="display:block">类型 <select data-mode><option value="video">视频</option><option value="image">图文</option></select></label>
-        <label style="display:block">素材 <input data-files type="file" accept="video/*" multiple></label>
-        <label style="display:block">标题（批量视频在下方逐条填写）<input data-title type="text" style="box-sizing:border-box;width:100%"></label>
-        <label style="display:block">正文（批量视频可逐条覆盖）<textarea data-content rows="6" style="box-sizing:border-box;width:100%" placeholder="填写正文，可包含 #话题文字"></textarea></label>
-        <label style="display:block">发布方式 <select data-publish-mode><option value="immediate">立即发布</option><option value="scheduled">官方定时发布</option></select></label>
-        <label data-schedule-label hidden>预约时间（北京时间）<input data-schedule-at type="datetime-local" step="60" style="box-sizing:border-box;width:100%"></label>
+        <label style="display:block">视频 <input data-files type="file" accept="video/*" multiple></label>
         <div data-queue></div>
         <details><summary>停顿和休息设置（秒）</summary>
           <label>操作间停顿下限 <input data-pace="actionMin" type="number" min="0" step="1" value="2" style="width:70px"></label><br>
@@ -405,17 +427,8 @@
     document.body.append(panel);
     const start = panel.querySelector('[data-start]');
     const stop = panel.querySelector('[data-stop]');
-    const mode = panel.querySelector('[data-mode]');
     const files = panel.querySelector('[data-files]');
     files.addEventListener('change', renderQueue);
-    panel.querySelector('[data-publish-mode]').addEventListener('change', event => {
-      panel.querySelector('[data-schedule-label]').hidden = event.target.value !== 'scheduled';
-    });
-    mode.addEventListener('change', () => {
-      files.value = '';
-      files.accept = mode.value === 'video' ? 'video/*' : 'image/*';
-      renderQueue();
-    });
     stop.addEventListener('click', () => controller?.abort());
     start.addEventListener('click', async () => {
       if (running) return;
@@ -423,7 +436,7 @@
       controller = new AbortController();
       start.disabled = true;
       stop.disabled = false;
-      for (const field of panel.querySelectorAll('input, textarea, select')) field.disabled = true;
+      for (const field of panel.querySelectorAll('input')) field.disabled = true;
       try {
         pacing = readPacing();
         const jobs = readJobs();
@@ -435,7 +448,7 @@
         running = false;
         start.disabled = submitted;
         stop.disabled = true;
-        for (const field of panel.querySelectorAll('input, textarea, select')) field.disabled = false;
+        for (const field of panel.querySelectorAll('input')) field.disabled = false;
       }
     });
   }
