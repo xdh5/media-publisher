@@ -9,6 +9,7 @@ import mimetypes
 import secrets
 import shutil
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -180,9 +181,21 @@ def main() -> None:
     serve.add_argument("--port", type=int, default=0, help="本机端口，默认自动分配")
     status = commands.add_parser("status", help="读取已保存的执行状态")
     status.add_argument("--state", required=True, help="本次执行状态文件")
+    stop = commands.add_parser("stop", help="关闭指定会话，保留脚本执行状态")
+    stop.add_argument("--state", required=True, help="本次执行状态文件")
     args = parser.parse_args()
-    if args.command == "status":
-        state = json.loads(Path(args.state).read_text(encoding="utf-8"))
+    if args.command in {"status", "stop"}:
+        path = Path(args.state).resolve()
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if args.command == "stop" and state.get("connect_url"):
+            path.with_suffix(".stop").touch()
+            for _ in range(50):
+                time.sleep(0.1)
+                state = json.loads(path.read_text(encoding="utf-8"))
+                if state.get("closed_at"):
+                    break
+            else:
+                raise RuntimeError("未收到本机服务关闭确认，请核实服务是否已退出")
         state.pop("connect_url", None)
         print(json.dumps(state, ensure_ascii=False, indent=2))
         return
@@ -195,12 +208,20 @@ def main() -> None:
     session.state["connect_url"] = f"http://127.0.0.1:{server.server_port}/#{session.token}"
     session.save()
     print(json.dumps({"state_path": str(state_path), "notice": "连接地址已写入执行状态文件，使用油猴面板连接并开始发布。"}, ensure_ascii=False), flush=True)
+    stop_path = state_path.with_suffix(".stop")
     try:
-        server.serve_forever()
+        server.timeout = 0.5
+        while not stop_path.exists():
+            server.handle_request()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        with session.lock:
+            session.state.pop("connect_url", None)
+            session.state["closed_at"] = timestamp()
+            session.save()
+        stop_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

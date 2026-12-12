@@ -85,3 +85,5 @@ python userscripts/xiaohongshu_bridge.py status --state "本次执行状态文�
 该命令隐藏连接令牌。`queued` 表示未执行，`running` 表示已开始，`submitting` 表示已保存提交意图，`submitted` 表示已点击提交，`observed_success` 表示脚本观察到平台成功提示，`blocked` 表示提交前停止，`uncertain` 表示提交后结果不明。脚本观察结果不等于平台作品核实；需到内容管理核实真实作品、状态及预约时间。
 
 执行事件逐条写入本地状态文件。脚本重载、页面整页刷新或服务退出后不自动恢复提交。领取冲突、执行中或不明状态会阻止再次领取，避免重复发布。先核实平台结果，再为剩余任务生成新清单和新会话；原状态文件保留。结束后使用 `Ctrl+C` 关闭服务。
+
+队列结束后也可以执行 `python userscripts/xiaohongshu_bridge.py stop --state "本次执行状态文件.json"` 关闭后台服务。服务关闭时清除连接令牌并保存关闭时间，已提交的预约仍由平台执行。
