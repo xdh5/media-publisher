@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.7.1
+// @version      1.7.2
 // @description  粘贴含视频直链的 JSON 数组即可逐条发布，支持本机任务和官方预约。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
@@ -617,7 +617,14 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="5"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>
           小红书自动发布
         </header>
-        <textarea data-json aria-label="视频 JSON 数组" spellcheck="false"></textarea>
+        <textarea data-json aria-label="视频 JSON 数组" spellcheck="false" placeholder='[
+  {
+    "video": "https://example.com/01.mp4",
+    "title": "视频标题",
+    "hashtags": ["旅行", "生活"],
+    "schedule_at": ""
+  }
+]'></textarea>
         <footer><button data-start disabled>开始</button><button data-stop disabled>停止</button></footer>
       </section>`;
     document.body.append(host);
