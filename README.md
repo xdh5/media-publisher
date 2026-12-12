@@ -72,6 +72,7 @@ python -m pip install ./src/publishing_backend
 | 使用方式 | 从这里开始 |
 | --- | --- |
 | 💻 在终端发布 | [CLI 参数与发布示例](docs/cli.md) |
+| 🌐 在当前浏览器发布小红书 | [独立油猴脚本](docs/xiaohongshu-userscript.md) |
 | 🤖 让 AI 助手操作 | [MCP 接入与工具手册](docs/mcp.md) |
 | 🧩 集成到 Python 项目 | [YouTube 公开接口](docs/python-youtube-api.md) |
 
