@@ -54,6 +54,13 @@ flowchart LR
 | <img src="docs/assets/platforms/tiktok.png" width="24" height="24" alt="TikTok"> TikTok | 视频 | Zernio 授权 | ✅ | ✅ |
 | <img src="docs/assets/platforms/instagram.webp" width="24" height="24" alt="Instagram"> Instagram | 视频 | Zernio 授权 | ✅ | ✅ |
 | <img src="docs/assets/platforms/facebook.png" width="24" height="24" alt="Facebook"> Facebook | 视频 | Zernio 授权 | ✅ | ✅ |
+| 📕 小红书 | 视频 | 当前浏览器登录，使用油猴脚本 | ✅ | — |
+
+## 📕 小红书视频发布
+
+[安装油猴脚本](https://raw.githubusercontent.com/xdh5/media-publisher/main/userscripts/xiaohongshu-publish.user.js)后，在本机浏览器登录小红书，打开[创作服务平台](https://creator.xiaohongshu.com/publish/publish?source=official)。脚本使用当前网页账号，无需配置账号组。粘贴视频任务数组即可依次上传，也支持接收本机任务。省略话题时自动选择 4 个网页推荐话题，填写预约时间可使用官方定时发布。详见[使用说明和 JSON 示例](docs/xiaohongshu-userscript.md)。
+
+此前使用其他自动发布方式时遇到过封号。这个脚本处理得慢一些，每条都会等待上传完成，核对标题、话题和预约时间，收到成功提示后再继续。遇到验证码、平台限制或提交结果不明时会停止。这样能减少误发和重复提交，但无法保证账号不受限制或封禁。
 
 ## 🚀 安装
 
