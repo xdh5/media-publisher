@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.5.1
+// @version      1.5.2
 // @description  使用当前网页账号发布批量视频，支持话题标签、可选官方预约、操作停顿和分批休息。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
@@ -219,14 +219,90 @@
     }
   }
 
-  function scheduleReady(value) {
-    const input = scheduleInput();
+  function scheduleCalendar() {
+    return pageElements('.d-datepicker-body').find(body => visible(body)
+      && body.querySelectorAll('.d-timepicker-timebar').length >= 2);
+  }
+
+  function calendarMonth(calendar) {
+    const header = calendar?.querySelector('.d-datepicker-header')?.textContent || '';
+    const match = header.match(/(\d{4})\s*年\s*(\d{1,2})\s*月/);
+    return match ? Number(match[1]) * 12 + Number(match[2]) : null;
+  }
+
+  async function selectScheduleDate(date) {
+    const [year, month, day] = date.split('-').map(Number);
+    const target = year * 12 + month;
+    const current = await waitFor(() => calendarMonth(scheduleCalendar()), '读取预约日历的年月', 5000);
+    const step = Math.sign(target - current);
+    for (let cursor = current; cursor !== target; cursor += step) {
+      await actionPause('切换预约月份前停顿');
+      const calendar = scheduleCalendar();
+      const arrows = calendar?.querySelectorAll('.d-datepicker-header > div .d-icon');
+      if (calendarMonth(calendar) !== cursor || arrows?.length !== 4) {
+        throw new Error('无法确定预约日历的月份切换按钮。');
+      }
+      arrows[step > 0 ? 2 : 1].click();
+      await waitFor(() => calendarMonth(scheduleCalendar()) === cursor + step, '切换预约月份', 5000);
+    }
+
+    await actionPause('选择预约日期前停顿');
+    const calendar = scheduleCalendar();
+    if (calendarMonth(calendar) !== target) throw new Error('预约日历月份发生变化，已停止。');
+    const cells = [...calendar.querySelectorAll('.d-datepicker-cell:not(.--color-text-placeholder)')]
+      .filter(cell => visible(cell) && enabled(cell) && Number(cell.textContent.trim()) === day);
+    if (cells.length !== 1) throw new Error(`无法唯一选中预约日期 ${date}，请检查平台可选日期。`);
+    cells[0].click();
+  }
+
+  async function selectScheduleTime(time) {
+    for (const [index, part] of time.split(':').entries()) {
+      const unit = index === 0 ? '时' : '分';
+      await actionPause(`选择预约时间 ${part}${unit}前停顿`);
+      const option = await waitFor(() => {
+        const bar = scheduleCalendar()?.querySelectorAll('.d-timepicker-timebar')[index];
+        if (!bar) return null;
+        return [...bar.querySelectorAll('.d-timepicker-time')].find(item => {
+          const text = item.textContent.replace(/\s/g, '');
+          return visible(item) && enabled(item) && (text === part || text === part + unit);
+        });
+      }, `查找可选的 ${part}${unit}`, 5000);
+      if (!option.classList.contains('active')) option.click();
+    }
+  }
+
+  function scheduleMismatch(value) {
     const expected = value.replace('T', ' ');
-    const actual = input?.value.trim().replace('T', ' ');
+    const input = scheduleInput();
+    if (!scheduleEnabled() || !input || input.disabled) return '定时开关或时间框不可用';
+    if (scheduleCalendar()) return '预约日历尚未关闭';
+    const scope = input.closest('.date-picker-container, .post-time-wrapper') || input.closest('.d-datepicker-wrapper');
+    const shadow = scope?.querySelector('.d-datepicker-input-filter-shadow');
+    const matches = text => [expected, expected + ':00'].includes(text.trim().replace('T', ' '));
+    if (!matches(input.value) || (shadow && !matches(shadow.textContent))) {
+      return `目标 ${expected}，输入框 ${input.value || '空'}，控件显示 ${shadow?.textContent.trim() || '未读取到'}`;
+    }
     const submit = pageElements('xhs-publish-btn').find(visible);
-    return scheduleEnabled() && input && !input.disabled
-      && (!submit || /定时发布|预约发布/.test(submit.getAttribute('submit-text') || ''))
-      && (actual === expected || actual === `${expected}:00`);
+    if (submit && !/定时发布|预约发布/.test(submit.getAttribute('submit-text') || '')) return '发布按钮未切换为定时发布';
+    return '';
+  }
+
+  async function confirmSchedule(value) {
+    const deadline = Date.now() + 10000;
+    let stableSince = 0;
+    let reason;
+    do {
+      controller.signal.throwIfAborted();
+      interruption();
+      reason = scheduleMismatch(value);
+      if (reason) stableSince = 0;
+      else {
+        stableSince ||= Date.now();
+        if (Date.now() - stableSince >= 1500) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+    } while (Date.now() < deadline);
+    throw new Error(`预约未生效：${reason || '控件时间未稳定'}，已停止提交。`);
   }
 
   async function configureSchedule(value) {
@@ -246,16 +322,27 @@
       toggle.click();
     }
     await waitFor(scheduleEnabled, '开启官方定时发布', 10000);
+    await actionPause('打开预约日历前停顿');
     const input = await waitFor(scheduleInput, '查找预约时间输入框', 10000);
-    if (input.readOnly || input.disabled) throw new Error('平台预约时间控件不可直接填写，已停止，请在网页检查。');
-    await actionPause('填写预约时间前停顿');
-    input.focus();
-    fillTitle(input, input.type === 'datetime-local' ? value : value.replace('T', ' '));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-    input.blur();
-    titleInput().focus();
-    await waitFor(() => scheduleReady(value), '确认平台预约时间', 10000);
+    if (input.disabled) throw new Error('平台预约时间控件不可用。');
+    if (input.type === 'datetime-local') {
+      fillTitle(input, value);
+    } else {
+      // 定时组件由弹层维护选中值，直接改输入框会在失焦后回退。
+      if (!scheduleCalendar()) {
+        const wrapper = input.closest('.d-datepicker-wrapper');
+        if (wrapper) wrapper.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        else input.focus();
+      }
+      await waitFor(scheduleCalendar, '打开预约日历和时间列表', 10000);
+      const [date, time] = value.split('T');
+      if (!input.value.startsWith(date + ' ')) await selectScheduleDate(date);
+      await selectScheduleTime(time);
+    }
+    scheduleInput()?.blur();
+    if (scheduleCalendar()) document.body.click();
+    status('正在核对平台保存的预约时间……');
+    await confirmSchedule(value);
   }
 
   function enabled(element) {
@@ -385,7 +472,8 @@
     }
     if (scheduled) {
       validateSchedule(scheduleAt);
-      if (!scheduleReady(scheduleAt)) throw new Error('平台定时开关或预约时间未生效，已停止提交。');
+      const mismatch = scheduleMismatch(scheduleAt);
+      if (mismatch) throw new Error(`提交前预约复核失败：${mismatch}，已停止提交。`);
     } else if (scheduleEnabled()) {
       throw new Error('平台仍处于定时发布模式，已停止提交。');
     }
