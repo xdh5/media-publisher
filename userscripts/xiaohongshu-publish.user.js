@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.5.2
-// @description  使用当前网页账号发布批量视频，支持话题标签、可选官方预约、操作停顿和分批休息。
+// @version      1.6.0
+// @description  直接接收本机 JSON 任务，或手动选择视频并粘贴 JSON，支持批量发布和官方预约。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
 // @sandbox      raw
@@ -29,11 +29,11 @@
   let running = false;
   let controller;
   let submitted = false;
-  let pacing;
+  const pacing = { actionMin: 2, actionMax: 5, videoMin: 60, videoMax: 120, restEvery: 5, restSeconds: 300 };
   const completedFiles = new Set();
   const clientId = crypto.randomUUID();
   const bridge = { base: 'http://127.0.0.1:43871', token: '' };
-  let bridgeJobs = [];
+  let claimed = false;
   let discovering = false;
 
   async function sign(key, message) {
@@ -93,19 +93,6 @@
     if (!job.remote) return;
     await bridgeRequest('POST', '/events', { id: job.remote.id, status: state, message,
       title: job.title, schedule_at: job.scheduleAt });
-  }
-
-  function readPacing() {
-    const values = {};
-    for (const input of panel.querySelectorAll('[data-pace]')) {
-      const value = Number(input.value);
-      if (input.value === '' || !Number.isInteger(value) || value < 0) throw new Error('停顿和休息参数需填写非负整数。');
-      values[input.dataset.pace] = value;
-    }
-    if (values.actionMin > values.actionMax || values.videoMin > values.videoMax) {
-      throw new Error('停顿时间下限不能大于上限。');
-    }
-    return values;
   }
 
   async function pause(seconds, description) {
@@ -491,48 +478,54 @@
     status(scheduled ? `平台已显示提交成功，预约时间：${scheduleAt.replace('T', ' ')}（北京时间）。请到内容管理核实定时笔记。` : '平台已显示发布成功。');
   }
 
-  function renderQueue() {
-    const container = panel.querySelector('[data-queue]');
-    container.replaceChildren();
-    const files = bridgeJobs.length ? bridgeJobs : [...panel.querySelector('[data-files]').files];
-    files.forEach((file, index) => {
-      const row = document.createElement('fieldset');
-      row.dataset.queueIndex = index;
-      row.innerHTML = `<legend></legend>
-        <label>标题<input data-job-title style="box-sizing:border-box;width:100%"></label>
-        <label>Hashtag（可选）<input data-job-hashtags style="box-sizing:border-box;width:100%" placeholder="#旅行 #生活"></label>
-        <label>预约时间（北京时间，可选，留空立即发布）<input data-job-schedule type="datetime-local" step="60" style="width:100%"></label>
-        <span data-job-result>待发布</span>`;
-      row.querySelector('legend').textContent = `${index + 1}. ${file.file_name || file.name}`;
-      row.querySelector('[data-job-title]').value = file.title || [...file.name.replace(/\.[^.]+$/, '')].slice(0, 20).join('');
-      if (bridgeJobs.length) {
-        row.querySelector('[data-job-hashtags]').value = Array.isArray(file.hashtags) ? file.hashtags.join(' ') : file.hashtags || '';
-        row.querySelector('[data-job-schedule]').value = file.schedule_at || '';
+  function buildJobs(entries, files = null) {
+    if (!entries.length || (files && entries.length !== files.length)) {
+      throw new Error('JSON 条数必须与所选视频数量一致。');
+    }
+    return entries.map((entry, index) => {
+      try {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('请填写 JSON 对象。');
+        const video = files?.[index];
+        if (files) {
+          const extra = Object.keys(entry).find(key => !['title', 'hashtags', 'schedule_at', 'video', 'video_path', 'id'].includes(key));
+          if (extra !== undefined) throw new Error('未知字段：' + extra);
+          const name = entry.video ?? entry.video_path;
+          if (name != null && String(name).split(/[\\/]/).pop() !== video.name) {
+            throw new Error('视频文件名与所选顺序不符，应为 ' + video.name);
+          }
+        }
+        const tags = entry.hashtags ?? [];
+        if (typeof tags !== 'string' && !(Array.isArray(tags) && tags.every(tag => typeof tag === 'string'))) {
+          throw new Error('hashtags 应为字符串或字符串数组。');
+        }
+        const time = entry.schedule_at ?? '';
+        if (typeof time !== 'string') throw new Error('schedule_at 应为北京时间字符串。');
+        const job = {
+          video, remote: files ? null : entry,
+          title: typeof entry.title === 'string' ? entry.title.trim() : '',
+          tags: parseHashtags(Array.isArray(tags) ? tags.join(' ') : tags),
+          scheduleAt: time.replace(' ', 'T'),
+        };
+        validateJob(job);
+        return job;
+      } catch (error) {
+        throw new Error('第 ' + (index + 1) + ' 条：' + error.message);
       }
-      container.append(row);
-    });
+    }).filter(job => !completedFiles.has(job.remote?.id || job.video));
   }
 
-  function readJobs() {
-    const files = [...panel.querySelector('[data-files]').files];
-    const rows = [...panel.querySelectorAll('[data-queue-index]')];
-    const jobs = rows.map((row, index) => ({
-      video: bridgeJobs.length ? null : files[index],
-      remote: bridgeJobs[index],
-      title: row.querySelector('[data-job-title]').value.trim(),
-      tags: parseHashtags(row.querySelector('[data-job-hashtags]').value),
-      scheduleAt: bridgeJobs[index]?.schedule_at || row.querySelector('[data-job-schedule]').value,
-      result: row.querySelector('[data-job-result]'),
-    }));
-    jobs.forEach(validateJob);
-    return jobs.filter(job => !completedFiles.has(job.remote?.id || job.video));
+  function manualJobs(text, files) {
+    let data;
+    try { data = JSON.parse(text); }
+    catch { throw new Error('JSON 格式有误，请检查双引号、逗号和括号。'); }
+    const entries = data?.jobs ?? data;
+    return buildJobs(Array.isArray(entries) ? entries : [entries], files);
   }
 
   async function runQueue(jobs) {
     for (let index = 0; index < jobs.length; index += 1) {
       const job = jobs[index];
       panel.querySelector('[data-progress]').textContent = `当前 ${index + 1} / ${jobs.length}：${job.title}`;
-      if (job.result) job.result.textContent = '处理中';
       try {
         interruption();
         await reportBridge(job, 'running');
@@ -544,7 +537,6 @@
         }
         await publish(job);
       } catch (error) {
-        if (job.result) job.result.textContent = submitted ? '已提交，需核实结果' : '已停止';
         if (job.remote) {
           // 事件写入失败时，保留服务端最后状态，禁止自动重试任务。
           try { await reportBridge(job, submitted ? 'uncertain' : 'blocked', error.message); }
@@ -554,7 +546,6 @@
       }
       completedFiles.add(job.remote?.id || job.video);
       if (job.remote) job.video = null;
-      if (job.result) job.result.textContent = job.scheduleAt ? '官方预约已提交' : '平台提示发布成功';
       if (index === jobs.length - 1) break;
       await randomPause(pacing.videoMin, pacing.videoMax, '两条视频之间休息');
       if (pacing.restEvery > 0 && (index + 1) % pacing.restEvery === 0) {
@@ -580,14 +571,14 @@
         section{background:#fff;color:#26262b;border:1px solid #0000000d;border-radius:22px;
           box-shadow:0 12px 44px #38121c1c,0 2px 8px #38121c09;font:14px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;
           max-height:calc(100vh - 96px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-        header,summary,footer,.pick,legend,aside{display:flex;align-items:center;gap:10px}
+        header,footer,.pick,aside{display:flex;align-items:center;gap:10px}
         header{padding:18px;background:linear-gradient(115deg,#fff0f3,#fff 94%)}
         svg{width:20px;height:20px;flex:none;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
         header>svg{width:38px;height:38px;border-radius:13px;padding:8px;background:#ff2442;color:white}
         strong{font-size:17px;letter-spacing:.2px}
         small{font-size:12px;color:#767681;display:block}
         button,input{font:inherit;color:inherit}
-        button,summary,.pick{cursor:pointer}
+        button,.pick{cursor:pointer}
         button{border:0;font-weight:600;border-radius:30px;background:#f4f4f6;height:40px;padding:0 20px}
         button:hover,.pick:hover{filter:brightness(.97)}
         button:disabled{cursor:default;opacity:.48}
@@ -600,18 +591,16 @@
           background:#fff7f8;border-radius:14px;padding:15px;font-weight:600}
         .pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
         .pick:focus-within{outline:2px solid #ff2442}
-        fieldset{border:1px solid #eeeef1;border-radius:14px;margin:14px 0 0;padding:12px;min-width:0}
-        legend{display:block;max-width:99%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-        fieldset label,details label{display:block;font-size:12px;color:#686873;margin:6px 0}
-        input:not([type=file]){color:#26262b;background:#fafafa;border:1px solid #ebebee;padding:7px;border-radius:8px;margin-top:3px;font-size:13px}
-        input:focus{outline-color:#ff2442}
-        details{margin:14px 0}
-        summary{font-size:13px;color:#555562;list-style:none;padding:4px 0}
-        summary:after{content:"";border:solid #999;border-width:0 1.5px 1.5px 0;padding:3px;margin:0 5px 3px auto;transform:rotate(45deg)}
-        details[open] summary:after{transform:rotate(225deg)}
-        details label{display:flex;align-items:center;justify-content:space-between}
+        ol{margin:10px 0;padding-left:22px;overflow-wrap:anywhere;color:#686873;font-size:12px}
+        ol:empty{display:none}
+        .json{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px;margin:14px 0 5px;font-weight:600}
+        .json small{font-weight:400}
+        textarea{grid-column:1/-1;width:100%;resize:vertical;min-height:92px;max-height:40vh;padding:10px 12px;
+          background:#fafafa;border:1px solid #ebebee;border-radius:12px;font:13px/1.55 Consolas,monospace;color:#28282c}
+        textarea:focus{outline:2px solid #ff2442;outline-offset:1px}
+        footer{margin-top:14px}
         [data-start]{background:#ff2442;color:white;flex:1}
-        [data-job-result],[data-progress]{color:#e61938;font-size:12px;overflow-wrap:anywhere}
+        [data-progress]{color:#e61938;font-size:12px;overflow-wrap:anywhere}
         p{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
         p:empty{display:none}
         [data-status]{font-size:12px;background:#f7f7f9;padding:10px;border-radius:10px;margin-bottom:0;color:#64646f}
@@ -624,16 +613,14 @@
         </header>
         <main>
           <aside>自动接收本机任务 · 收到后直接发布</aside>
+          <div data-manual>
           <label class="pick"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>选择视频<small>支持多选</small><input data-files type="file" accept="video/*" multiple></label>
-          <div data-queue></div>
-        <details><summary>停顿和休息设置（秒）</summary>
-          <label>操作间停顿下限 <input data-pace="actionMin" type="number" min="0" step="1" value="2" style="width:70px"></label>
-          <label>操作间停顿上限 <input data-pace="actionMax" type="number" min="0" step="1" value="5" style="width:70px"></label>
-          <label>视频间休息下限 <input data-pace="videoMin" type="number" min="0" step="1" value="60" style="width:70px"></label>
-          <label>视频间休息上限 <input data-pace="videoMax" type="number" min="0" step="1" value="120" style="width:70px"></label>
-          <label>每发几条长休息（0 关闭）<input data-pace="restEvery" type="number" min="0" step="1" value="5" style="width:60px"></label>
-          <label>长休息时长 <input data-pace="restSeconds" type="number" min="0" step="1" value="300" style="width:70px"></label>
-        </details>
+          <ol data-files-list></ol>
+          <label class="json">发布 JSON<small>单条对象 · 多条数组</small>
+            <textarea data-json spellcheck="false" rows="6" placeholder='{"title":"视频标题","hashtags":["旅行","生活"],"schedule_at":""}'></textarea>
+          </label>
+          <small>按文件顺序匹配 · 预约留空立即发布</small>
+          </div>
           <p data-progress role="status"></p>
           <footer><button data-start disabled>开始发布</button><button data-stop disabled>停止</button></footer>
           <p data-status role="status">等待本机任务，也可手动选择视频。</p>
@@ -649,24 +636,48 @@
       main.hidden = !main.hidden;
       fold.setAttribute('aria-expanded', String(!main.hidden));
     };
+    const json = panel.querySelector('[data-json]');
+    const manual = panel.querySelector('[data-manual]');
+    const indicator = panel.querySelector('aside');
+    const idleText = indicator.textContent;
+    function refreshManual() {
+      const editing = files.files.length || json.value.trim();
+      indicator.textContent = editing ? '手动编辑中 · 已暂停自动接收' : idleText;
+      start.disabled = true;
+      if (!editing) return status('等待本机任务，也可手动选择视频。');
+      if (!files.files.length) return status('请选择与 JSON 对应的视频。');
+      if (!json.value.trim()) return status('请粘贴发布 JSON。');
+      try {
+        const jobs = manualJobs(json.value, files.files);
+        if (!jobs.length) return status('没有待发布的笔记。');
+        const scheduled = jobs.filter(job => job.scheduleAt).length;
+        status('立即发布 ' + (jobs.length - scheduled) + ' 条 · 预约 ' + scheduled + ' 条');
+        start.disabled = submitted || running;
+      } catch (error) {
+        status(error.message);
+      }
+    }
+    json.addEventListener('input', refreshManual);
     files.addEventListener('change', () => {
-      bridgeJobs = [];
-      renderQueue();
-      start.disabled = submitted || !files.files.length;
-      status(files.files.length ? '请核对每条视频的标题、话题和预约时间。' : '等待本机任务。');
+      const list = panel.querySelector('[data-files-list]');
+      list.replaceChildren();
+      for (const file of files.files) {
+        const row = document.createElement('li');
+        row.textContent = file.name;
+        list.append(row);
+      }
+      refreshManual();
     });
     stop.addEventListener('click', () => controller?.abort());
 
-    async function execute() {
+    async function execute(jobs) {
       if (running) return;
       running = true;
       controller = new AbortController();
       start.disabled = true;
       stop.disabled = false;
-      for (const field of panel.querySelectorAll('input')) field.disabled = true;
+      files.disabled = json.disabled = true;
       try {
-        pacing = readPacing();
-        const jobs = readJobs();
         if (!jobs.length) throw new Error('没有待发布的笔记。');
         await runQueue(jobs);
       } catch (error) {
@@ -675,13 +686,17 @@
         running = false;
         start.disabled = submitted || !files.files.length;
         stop.disabled = true;
-        for (const field of panel.querySelectorAll('input')) field.disabled = false;
+        files.disabled = json.disabled = false;
       }
     }
-    start.onclick = () => { if (files.files.length && !bridgeJobs.length) execute(); };
+    start.onclick = () => {
+      if (running || claimed || submitted || !files.files.length) return;
+      try { execute(manualJobs(json.value, files.files)); }
+      catch (error) { status(error.message); }
+    };
 
     function idle() {
-      return !running && !submitted && !bridgeJobs.length && !files.files.length
+      return !running && !submitted && !claimed && !files.files.length && !json.value.trim()
         && location.pathname === '/publish/publish' && document.visibilityState === 'visible';
     }
 
@@ -694,26 +709,27 @@
         bridge.token = token;
         const session = await bridgeRequest('GET', '/session');
         if (!idle() || !session.jobs.length || session.jobs.some(job => job.status !== 'queued')) return;
-        files.disabled = true;
+        files.disabled = json.disabled = true;
         await bridgeRequest('POST', '/claim', {});
-        bridgeJobs = session.jobs;
+        claimed = true;
+        manual.hidden = start.hidden = true;
+        indicator.textContent = '已接收本机任务 · ' + session.jobs.length + ' 条';
+        let jobs;
         try {
           if (document.visibilityState !== 'visible' || location.pathname !== '/publish/publish') {
             throw new Error('领取时发布页已切换，已停止。');
           }
-          renderQueue();
-          readPacing();
-          readJobs();
+          jobs = buildJobs(session.jobs);
         } catch (error) {
-          await reportBridge({ remote: bridgeJobs[0] }, 'blocked', error.message);
+          await reportBridge({ remote: session.jobs[0] }, 'blocked', error.message);
           throw error;
         }
-        await execute();
+        await execute(jobs);
       } catch (error) {
         status(error.message);
       } finally {
         discovering = false;
-        if (!running) files.disabled = false;
+        if (!running) files.disabled = json.disabled = false;
       }
     }
     document.addEventListener('visibilitychange', receive);
