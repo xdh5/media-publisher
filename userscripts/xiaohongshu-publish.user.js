@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.8.0
+// @version      1.8.1
 // @description  粘贴含视频直链的 JSON 数组即可逐条发布，支持本机任务和官方预约。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
@@ -30,7 +30,8 @@
   let running = false;
   let controller;
   let submitted = false;
-  const pacing = { actionMin: 2, actionMax: 3, videoMin: 60, videoMax: 120, restEvery: 5, restSeconds: 300 };
+  const submissionIntervalMs = 60000;
+  let nextSubmissionAt = 0;
   const completedFiles = new Set();
   const clientId = crypto.randomUUID();
   const bridge = { base: 'http://127.0.0.1:43871', token: '' };
@@ -151,12 +152,8 @@
     controller.signal.throwIfAborted();
   }
 
-  async function randomPause(minimum, maximum) {
-    await pause(minimum + Math.random() * (maximum - minimum));
-  }
-
-  async function actionPause() {
-    await randomPause(pacing.actionMin, pacing.actionMax);
+  function actionPause() {
+    return pause(1);
   }
 
   function pageElements(selector) {
@@ -504,6 +501,8 @@
       const uploading = pageElements('[role="progressbar"], .upload-progress, .uploading').some(visible);
       return enabled(candidate) && !uploading ? candidate : null;
     }, '等待发布就绪', 15 * 60 * 1000);
+    // 上传和填表计入两次提交的间隔，预约设置和最终复核在等待结束后进行。
+    if (performance.now() < nextSubmissionAt) await pause((nextSubmissionAt - performance.now()) / 1000);
     await configureSchedule(scheduleAt);
     await waitFor(() => {
       const candidate = publishButton(scheduled);
@@ -526,6 +525,7 @@
     const button = publishButton(scheduled);
     if (!enabled(button)) throw new Error('发布按钮状态发生变化，已停止提交。');
     submitted = true;
+    nextSubmissionAt = performance.now() + submissionIntervalMs;
     button.click();
     await reportBridge(job, 'submitted');
     await waitFor(() => location.pathname === '/publish/success'
@@ -600,10 +600,6 @@
       completedFiles.add(job.key);
       if (job.remote || job.url) job.video = null;
       if (index === jobs.length - 1) break;
-      await randomPause(pacing.videoMin, pacing.videoMax);
-      if (pacing.restEvery > 0 && (index + 1) % pacing.restEvery === 0) {
-        await pause(pacing.restSeconds);
-      }
       const blankPage = () => location.pathname.startsWith('/publish/publish') && !titleInput() && !contentEditor();
       await waitFor(blankPage, '返回空白发布页', 60000);
       submitted = false;
