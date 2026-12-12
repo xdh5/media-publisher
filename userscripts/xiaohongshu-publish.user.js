@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.6.0
-// @description  直接接收本机 JSON 任务，或手动选择视频并粘贴 JSON，支持批量发布和官方预约。
+// @version      1.7.0
+// @description  粘贴含视频直链的 JSON 数组即可逐条发布，支持本机任务和官方预约。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
 // @sandbox      raw
@@ -10,6 +10,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @connect      127.0.0.1
+// @connect      *
 // @noframes
 // @license      GPL-2.0-only
 // ==/UserScript==
@@ -87,6 +88,51 @@
       if (signal?.aborted) abort();
     });
     return pending.finally(() => signal?.removeEventListener('abort', abort));
+  }
+
+  function videoLink(value) {
+    let url;
+    try { url = new URL(typeof value === 'string' ? value : ''); }
+    catch { throw new Error('请在 video 中填写完整的 HTTPS 视频直链。'); }
+    if (url.protocol !== 'https:' || url.username || url.password || !url.hostname.includes('.')
+      || url.hostname.endsWith('.local') || /^(?:\d+\.){3}\d+$/.test(url.hostname)) {
+      throw new Error('仅支持使用域名的 HTTPS 视频直链。');
+    }
+    url.hash = '';
+    return url.href;
+  }
+
+  async function downloadVideo(url, index) {
+    const signal = controller.signal;
+    signal.throwIfAborted();
+    let abort;
+    // 外部视频请求与本机任务通道分离，不携带配对令牌或网页登录信息。
+    const blob = await new Promise((resolve, reject) => {
+      const request = GM_xmlhttpRequest({
+        method: 'GET', url, anonymous: true, redirect: 'error', responseType: 'blob', timeout: 900000,
+        onload: response => {
+          if (response.status === 200 && response.response?.size) resolve(response.response);
+          else reject(new Error('视频下载失败（HTTP ' + response.status + '），请检查直链是否有效。'));
+        },
+        onerror: () => reject(new Error('视频下载失败，请检查直链和油猴的域名权限。')),
+        ontimeout: () => reject(new Error('视频下载超时。')),
+        onabort: () => reject(new DOMException('已停止下载', 'AbortError')),
+      });
+      abort = () => { request.abort(); reject(new DOMException('已停止下载', 'AbortError')); };
+      signal.addEventListener('abort', abort, { once: true });
+    }).finally(() => signal.removeEventListener('abort', abort));
+    signal.throwIfAborted();
+    let type = blob.type.split(';')[0].toLowerCase();
+    if (!type || type === 'application/octet-stream' || type === 'binary/octet-stream') {
+      const header = await blob.slice(4, 12).text();
+      if (header.startsWith('ftyp')) type = header.endsWith('qt  ') ? 'video/quicktime' : 'video/mp4';
+    }
+    if (!type.startsWith('video/')) throw new Error('链接未返回视频，请使用视频文件直链。');
+    const extension = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+      'video/x-msvideo': 'avi', 'video/x-matroska': 'mkv', 'video/x-m4v': 'm4v' }[type]
+      || new URL(url).pathname.match(/\.(mp4|mov|m4v|webm|avi|mkv|flv)$/i)?.[1];
+    if (!extension) throw new Error('无法确定视频文件格式，请使用 MP4 或 MOV 直链。');
+    return new File([blob], 'video-' + (index + 1) + '.' + extension, { type });
   }
 
   async function reportBridge(job, state, message = '') {
@@ -402,7 +448,8 @@
   function validateJob(job) {
     const { video, title, scheduleAt } = job;
     if (scheduleAt) validateSchedule(scheduleAt);
-    if (!title || (!video && !job.remote)) throw new Error('请选择视频并填写每条视频的标题。');
+    if (!title) throw new Error('请提供非空标题。');
+    if (!video && !job.remote && !job.url) throw new Error('请提供视频。');
     if ([...title].length > 20) throw new Error(`标题超过 20 个字符：${title}`);
     if (video && !video.type.startsWith('video/')) throw new Error(`请选择视频文件：${video.name}`);
   }
@@ -479,18 +526,22 @@
   }
 
   function buildJobs(entries, files = null) {
-    if (!entries.length || (files && entries.length !== files.length)) {
+    if (!entries.length) throw new Error('请至少填写一条视频任务。');
+    if (files?.length && entries.length !== files.length) {
       throw new Error('JSON 条数必须与所选视频数量一致。');
     }
     return entries.map((entry, index) => {
       try {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('请填写 JSON 对象。');
         const video = files?.[index];
+        let url;
         if (files) {
           const extra = Object.keys(entry).find(key => !['title', 'hashtags', 'schedule_at', 'video', 'video_path', 'id'].includes(key));
           if (extra !== undefined) throw new Error('未知字段：' + extra);
           const name = entry.video ?? entry.video_path;
-          if (name != null && String(name).split(/[\\/]/).pop() !== video.name) {
+          if (!video) url = videoLink(entry.video);
+          else if (/^https?:/i.test(name)) throw new Error('使用视频直链时请先清空本地文件。');
+          else if (name != null && String(name).split(/[\\/]/).pop() !== video.name) {
             throw new Error('视频文件名与所选顺序不符，应为 ' + video.name);
           }
         }
@@ -501,7 +552,8 @@
         const time = entry.schedule_at ?? '';
         if (typeof time !== 'string') throw new Error('schedule_at 应为北京时间字符串。');
         const job = {
-          video, remote: files ? null : entry,
+          video, url, remote: files ? null : entry,
+          key: url || video || entry.id,
           title: typeof entry.title === 'string' ? entry.title.trim() : '',
           tags: parseHashtags(Array.isArray(tags) ? tags.join(' ') : tags),
           scheduleAt: time.replace(' ', 'T'),
@@ -511,7 +563,7 @@
       } catch (error) {
         throw new Error('第 ' + (index + 1) + ' 条：' + error.message);
       }
-    }).filter(job => !completedFiles.has(job.remote?.id || job.video));
+    }).filter(job => !completedFiles.has(job.key));
   }
 
   function manualJobs(text, files) {
@@ -534,6 +586,10 @@
           const data = await bridgeRequest('GET', `/videos/${encodeURIComponent(job.remote.id)}`, undefined, 'blob');
           controller.signal.throwIfAborted();
           job.video = new File([data], job.remote.file_name, { type: data.type });
+        } else if (job.url) {
+          status('正在下载第 ' + (index + 1) + ' 条视频 · ' + new URL(job.url).hostname);
+          job.video = await downloadVideo(job.url, index);
+          controller.signal.throwIfAborted();
         }
         await publish(job);
       } catch (error) {
@@ -544,8 +600,8 @@
         }
         throw error;
       }
-      completedFiles.add(job.remote?.id || job.video);
-      if (job.remote) job.video = null;
+      completedFiles.add(job.key);
+      if (job.remote || job.url) job.video = null;
       if (index === jobs.length - 1) break;
       await randomPause(pacing.videoMin, pacing.videoMax, '两条视频之间休息');
       if (pacing.restEvery > 0 && (index + 1) % pacing.restEvery === 0) {
@@ -587,6 +643,8 @@
         main{padding:0 18px 16px}
         aside{font-size:12px;margin:0 0 14px;color:#686873;gap:7px}
         aside:before{content:"";width:7px;height:7px;border-radius:50%;background:#ff2442;box-shadow:0 0 0 3px #ffeff2;margin-left:4px}
+        summary{cursor:pointer;font-size:12px;margin:10px 0;color:#666}
+        [data-clear]{height:28px;font-size:12px}
         .pick{position:relative;justify-content:center;border:1px dashed #ffadba;color:#e61938;
           background:#fff7f8;border-radius:14px;padding:15px;font-weight:600}
         .pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
@@ -614,16 +672,26 @@
         <main>
           <aside>自动接收本机任务 · 收到后直接发布</aside>
           <div data-manual>
+          <label class="json">发布 JSON<small>每条视频一个对象</small>
+            <textarea data-json spellcheck="false" rows="8" placeholder='[
+  {
+    "video": "https://example.com/01.mp4",
+    "title": "视频标题",
+    "hashtags": ["旅行", "生活"],
+    "schedule_at": ""
+  }
+]'></textarea>
+          </label>
+          <small>按数组顺序下载并发布 · 预约留空立即发</small>
+          <details><summary>改用本地视频</summary>
           <label class="pick"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>选择视频<small>支持多选</small><input data-files type="file" accept="video/*" multiple></label>
           <ol data-files-list></ol>
-          <label class="json">发布 JSON<small>单条对象 · 多条数组</small>
-            <textarea data-json spellcheck="false" rows="6" placeholder='{"title":"视频标题","hashtags":["旅行","生活"],"schedule_at":""}'></textarea>
-          </label>
-          <small>按文件顺序匹配 · 预约留空立即发布</small>
+          <button data-clear type="button" hidden>清空文件</button>
+          </details>
           </div>
           <p data-progress role="status"></p>
           <footer><button data-start disabled>开始发布</button><button data-stop disabled>停止</button></footer>
-          <p data-status role="status">等待本机任务，也可手动选择视频。</p>
+          <p data-status role="status">等待本机任务，或粘贴 JSON 后点击开始。</p>
         </main>
       </section>`;
     document.body.append(host);
@@ -644,8 +712,7 @@
       const editing = files.files.length || json.value.trim();
       indicator.textContent = editing ? '手动编辑中 · 已暂停自动接收' : idleText;
       start.disabled = true;
-      if (!editing) return status('等待本机任务，也可手动选择视频。');
-      if (!files.files.length) return status('请选择与 JSON 对应的视频。');
+      if (!editing) return status('等待本机任务，或粘贴 JSON 后点击开始。');
       if (!json.value.trim()) return status('请粘贴发布 JSON。');
       try {
         const jobs = manualJobs(json.value, files.files);
@@ -658,7 +725,13 @@
       }
     }
     json.addEventListener('input', refreshManual);
+    const clear = panel.querySelector('[data-clear]');
+    clear.onclick = () => {
+      files.value = '';
+      files.dispatchEvent(new Event('change'));
+    };
     files.addEventListener('change', () => {
+      clear.hidden = !files.files.length;
       const list = panel.querySelector('[data-files-list]');
       list.replaceChildren();
       for (const file of files.files) {
@@ -676,7 +749,7 @@
       controller = new AbortController();
       start.disabled = true;
       stop.disabled = false;
-      files.disabled = json.disabled = true;
+      clear.disabled = files.disabled = json.disabled = true;
       try {
         if (!jobs.length) throw new Error('没有待发布的笔记。');
         await runQueue(jobs);
@@ -684,13 +757,13 @@
         status(`${error.name === 'AbortError' ? '已停止自动操作。' : error.message}${submitted ? '\n已点击过发布，请到平台核实结果；脚本不会重复提交。' : ''}`);
       } finally {
         running = false;
-        start.disabled = submitted || !files.files.length;
+        start.disabled = submitted || !json.value.trim();
         stop.disabled = true;
-        files.disabled = json.disabled = false;
+        clear.disabled = files.disabled = json.disabled = false;
       }
     }
     start.onclick = () => {
-      if (running || claimed || submitted || !files.files.length) return;
+      if (running || claimed || submitted || !json.value.trim()) return;
       try { execute(manualJobs(json.value, files.files)); }
       catch (error) { status(error.message); }
     };
@@ -709,7 +782,7 @@
         bridge.token = token;
         const session = await bridgeRequest('GET', '/session');
         if (!idle() || !session.jobs.length || session.jobs.some(job => job.status !== 'queued')) return;
-        files.disabled = json.disabled = true;
+        clear.disabled = files.disabled = json.disabled = true;
         await bridgeRequest('POST', '/claim', {});
         claimed = true;
         manual.hidden = start.hidden = true;
@@ -729,7 +802,7 @@
         status(error.message);
       } finally {
         discovering = false;
-        if (!running) files.disabled = json.disabled = false;
+        if (!running) clear.disabled = files.disabled = json.disabled = false;
       }
     }
     document.addEventListener('visibilitychange', receive);
