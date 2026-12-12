@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.0.0
-// @description  在当前已登录的小红书创作页面选择本地素材、填写笔记并自动发布。
+// @version      1.1.0
+// @description  在当前已登录的小红书创作页面选择本地素材，立即发布或提交官方定时发布。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
 // @sandbox      raw
@@ -87,9 +87,70 @@
       .find(visible);
   }
 
-  function publishButton() {
+  function publishButton(scheduled) {
+    const names = scheduled ? /^(定时发布|预约发布|确认定时发布|发布)$/ : /^(发布|立即发布)$/;
     return pageElements('button, [role="button"]')
-      .find(element => visible(element) && /^发布$/.test(element.textContent.trim()));
+      .find(element => visible(element) && names.test(element.textContent.trim()));
+  }
+
+  function scheduleSwitch() {
+    const wrapper = pageElements('.custom-switch-wrapper')
+      .find(element => visible(element) && element.textContent.includes('定时发布'));
+    return wrapper?.querySelector('.d-switch, [role="switch"]')
+      || pageElements('.post-time-wrapper .d-switch, .post-time-wrapper [role="switch"]').find(visible);
+  }
+
+  function scheduleEnabled() {
+    const element = scheduleSwitch();
+    return Boolean(element && (element.getAttribute('aria-checked') === 'true'
+      || element.querySelector('input')?.checked
+      || /(?:^|[\s_-])(checked|active|on)(?:$|[\s_-])/.test(element.className)));
+  }
+
+  function scheduleInput() {
+    return pageElements('.date-picker-container input, .d-datepicker-input-filter input')
+      .find(visible);
+  }
+
+  function validateSchedule(value) {
+    const timestamp = Date.parse(`${value}:00+08:00`);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) || !Number.isFinite(timestamp) || timestamp <= Date.now()) {
+      throw new Error('请选择未来的预约时间，按北京时间填写。');
+    }
+  }
+
+  function scheduleReady(value) {
+    const input = scheduleInput();
+    const expected = value.replace('T', ' ');
+    const actual = input?.value.trim().replace('T', ' ');
+    const submit = pageElements('xhs-publish-btn').find(visible);
+    return scheduleEnabled() && input && !input.disabled
+      && (!submit || /定时发布|预约发布/.test(submit.getAttribute('submit-text') || ''))
+      && (actual === expected || actual === `${expected}:00`);
+  }
+
+  async function configureSchedule(value) {
+    if (!value) {
+      if (scheduleEnabled()) {
+        scheduleSwitch().click();
+        await waitFor(() => !scheduleEnabled(), '关闭定时发布', 10000);
+      }
+      return;
+    }
+    validateSchedule(value);
+    status('正在设置平台官方定时发布……');
+    const toggle = await waitFor(scheduleSwitch, '查找官方定时发布开关', 15000);
+    if (!scheduleEnabled()) toggle.click();
+    await waitFor(scheduleEnabled, '开启官方定时发布', 10000);
+    const input = await waitFor(scheduleInput, '查找预约时间输入框', 10000);
+    if (input.readOnly || input.disabled) throw new Error('平台预约时间控件不可直接填写，已停止，请在网页检查。');
+    input.focus();
+    fillTitle(input, input.type === 'datetime-local' ? value : value.replace('T', ' '));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+    input.blur();
+    titleInput().focus();
+    await waitFor(() => scheduleReady(value), '确认平台预约时间', 10000);
   }
 
   function enabled(element) {
@@ -123,6 +184,9 @@
     const title = panel.querySelector('[data-title]').value.trim();
     const content = panel.querySelector('[data-content]').value.trim();
     const mode = panel.querySelector('[data-mode]').value;
+    const scheduled = panel.querySelector('[data-publish-mode]').value === 'scheduled';
+    const scheduleAt = scheduled ? panel.querySelector('[data-schedule-at]').value : '';
+    if (scheduled) validateSchedule(scheduleAt);
     if (!location.pathname.startsWith('/publish/publish')) throw new Error('请先打开小红书创作中心的发布页面。');
     if (submitted) throw new Error('本页已点击过发布。请先核实平台结果，发布下一篇时重新打开发布页。');
     if (!title || !content || !files.length) throw new Error('请填写标题、正文并选择素材。');
@@ -156,24 +220,35 @@
     if (titleInput().value !== title || normalize(contentEditor().innerText) !== normalize(content)) {
       throw new Error('页面内容与填写内容不一致，已停止，请检查标题和正文。');
     }
-    status('正在等待上传完成和发布按钮可用……');
-    const button = await waitFor(() => {
-      const candidate = publishButton();
+    status('正在等待素材上传完成……');
+    await waitFor(() => {
+      const candidate = publishButton(false) || publishButton(true);
       const uploading = pageElements('[role="progressbar"], .upload-progress, .uploading').some(visible);
       return enabled(candidate) && !uploading ? candidate : null;
     }, '等待发布就绪', 15 * 60 * 1000);
+    await configureSchedule(scheduleAt);
+    const button = await waitFor(() => {
+      const candidate = publishButton(scheduled);
+      return enabled(candidate) ? candidate : null;
+    }, '等待发布按钮可用');
     controller.signal.throwIfAborted();
     interruption();
     if (titleInput()?.value !== title || normalize(contentEditor()?.innerText || '') !== normalize(content)) {
       throw new Error('上传处理后页面内容发生变化，已停止，请检查标题和正文。');
     }
+    if (scheduled) {
+      validateSchedule(scheduleAt);
+      if (!scheduleReady(scheduleAt)) throw new Error('平台定时开关或预约时间未生效，已停止提交。');
+    } else if (scheduleEnabled()) {
+      throw new Error('平台仍处于定时发布模式，已停止提交。');
+    }
     submitted = true;
     button.click();
-    status('已提交发布，正在等待平台成功提示；请勿重复点击……');
+    status(`已提交${scheduled ? '官方定时发布' : '发布'}，正在等待平台成功提示；请勿重复点击……`);
     await waitFor(() => pageElements('[role="alert"], .d-message, .el-message, .publish-success, .success-title, h1, h2, h3, p, div')
       .find(element => visible(element) && element.childElementCount === 0
-        && /^(发布成功|笔记发布成功|发布成功，.*|发布成功！.*)$/.test(element.textContent.trim())), '等待平台发布成功提示', 120000);
-    status('平台已显示发布成功。');
+        && /^(发布成功|笔记发布成功|发布成功，.*|发布成功！.*|定时发布设置成功|定时发布成功|预约成功|预约发布成功)$/.test(element.textContent.trim())), '等待平台发布成功提示', 120000);
+    status(scheduled ? `平台已显示提交成功，预约时间：${scheduleAt.replace('T', ' ')}（北京时间）。请到内容管理核实定时笔记。` : '平台已显示发布成功。');
   }
 
   function mount() {
@@ -189,6 +264,8 @@
         <label style="display:block">素材 <input data-files type="file" accept="video/*"></label>
         <label style="display:block">标题 <input data-title type="text" style="box-sizing:border-box;width:100%"></label>
         <label style="display:block">正文 <textarea data-content rows="6" style="box-sizing:border-box;width:100%" placeholder="填写正文，可包含 #话题文字"></textarea></label>
+        <label style="display:block">发布方式 <select data-publish-mode><option value="immediate">立即发布</option><option value="scheduled">官方定时发布</option></select></label>
+        <label data-schedule-label hidden>预约时间（北京时间）<input data-schedule-at type="datetime-local" step="60" style="box-sizing:border-box;width:100%"></label>
         <button data-start type="button">开始自动发布</button>
         <button data-stop type="button" disabled>停止</button>
       </details>
@@ -198,6 +275,9 @@
     const stop = panel.querySelector('[data-stop]');
     const mode = panel.querySelector('[data-mode]');
     const files = panel.querySelector('[data-files]');
+    panel.querySelector('[data-publish-mode]').addEventListener('change', event => {
+      panel.querySelector('[data-schedule-label]').hidden = event.target.value !== 'scheduled';
+    });
     mode.addEventListener('change', () => {
       files.value = '';
       files.multiple = mode.value === 'image';
