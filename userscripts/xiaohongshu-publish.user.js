@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.3.0
+// @version      1.4.0
 // @description  使用当前网页账号发布批量视频，支持话题标签、可选官方预约、操作停顿和分批休息。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
 // @sandbox      raw
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
 // @noframes
 // @license      GPL-2.0-only
 // ==/UserScript==
@@ -28,6 +29,57 @@
   let submitted = false;
   let pacing;
   const completedFiles = new Set();
+  const clientId = crypto.randomUUID();
+  let bridge;
+  let bridgeJobs = [];
+
+  function bridgeRequest(method, path, body, responseType = 'json') {
+    const signal = responseType === 'blob' ? controller?.signal : null;
+    let abort;
+    const pending = new Promise((resolve, reject) => {
+      const request = GM_xmlhttpRequest({
+        method, url: `${bridge.base}${path}`, responseType, timeout: responseType === 'blob' ? 900000 : 15000,
+        headers: { 'X-Publisher-Token': bridge.token, 'X-Publisher-Client': clientId, 'Content-Type': 'application/json' },
+        data: body ? JSON.stringify(body) : undefined,
+        onload: response => response.status >= 200 && response.status < 300
+          ? resolve(response.response)
+          : reject(new Error(responseType === 'json' ? response.response?.error || `本机连接错误 ${response.status}` : `视频传输失败 ${response.status}`)),
+        onerror: () => reject(new Error('无法连接本机任务服务，请检查 CLI 是否仍在运行以及扩展连接权限。')),
+        ontimeout: () => reject(new Error('本机任务连接超时。')),
+        onabort: () => reject(new DOMException('已停止视频传输', 'AbortError')),
+      });
+      abort = () => { request.abort(); reject(new DOMException('已停止视频传输', 'AbortError')); };
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) abort();
+    });
+    return pending.finally(() => signal?.removeEventListener('abort', abort));
+  }
+
+  async function connectBridge() {
+    const address = new URL(panel.querySelector('[data-bridge-url]').value.trim());
+    if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || !address.hash.slice(1)) {
+      throw new Error('请填写 CLI 生成的本机任务连接地址。');
+    }
+    bridgeJobs = [];
+    panel.querySelector('[data-files]').value = '';
+    renderQueue();
+    bridge = { base: address.origin, token: address.hash.slice(1) };
+    const session = await bridgeRequest('GET', '/session');
+    if (session.jobs.some(job => !['queued', 'observed_success'].includes(job.status))) {
+      throw new Error('会话存在执行中、已停止或结果不明的任务，请先核实平台结果，再准备新的待发清单。');
+    }
+    await bridgeRequest('POST', '/claim', {});
+    bridgeJobs = session.jobs.filter(job => job.status === 'queued');
+    panel.querySelector('[data-files]').value = '';
+    renderQueue();
+    status(`已连接本机任务，待发 ${bridgeJobs.length} 条。点击开始后由本油猴脚本执行。`);
+  }
+
+  async function reportBridge(job, state, message = '') {
+    if (!job.remote) return;
+    await bridgeRequest('POST', '/events', { id: job.remote.id, status: state, message,
+      title: job.title, schedule_at: job.scheduleAt });
+  }
 
   function readPacing() {
     const values = {};
@@ -197,6 +249,31 @@
       && !element.classList.contains('disabled');
   }
 
+  function aiDeclarationControl() {
+    return pageElements('.d-select-wrapper').find(element => {
+      if (!visible(element)) return false;
+      const label = element.querySelector('.d-select-content') || element;
+      return /^(添加内容类型声明|内容来源声明|笔记含AI合成内容|虚构演绎，仅供娱乐|内容包含营销广告)$/.test(label.textContent.replace(/\s/g, ''));
+    });
+  }
+
+  function aiDeclarationSelected() {
+    const control = aiDeclarationControl();
+    return control && (control.querySelector('.d-select-content') || control).textContent.replace(/\s/g, '') === '笔记含AI合成内容';
+  }
+
+  async function configureAiDeclaration() {
+    const control = await waitFor(aiDeclarationControl, '查找 AI 内容声明', 15000);
+    if (aiDeclarationSelected()) return;
+    await actionPause('设置 AI 内容声明前停顿');
+    (control.querySelector('.d-select-content') || control).click();
+    const option = await waitFor(() => pageElements('.declaration-drop-down .d-option-content')
+      .find(element => visible(element) && element.textContent.replace(/\s/g, '') === '笔记含AI合成内容'), '查找 AI 声明选项', 10000);
+    await actionPause('选择 AI 声明前停顿');
+    option.click();
+    await waitFor(() => aiDeclarationSelected() && !pageElements('.declaration-drop-down').some(visible), '确认 AI 内容声明', 10000);
+  }
+
   function fillTitle(element, text) {
     const prototype = element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, text);
@@ -262,9 +339,9 @@
   function validateJob(job) {
     const { video, title, scheduleAt } = job;
     if (scheduleAt) validateSchedule(scheduleAt);
-    if (!title || !video) throw new Error('请选择视频并填写每条视频的标题。');
+    if (!title || (!video && !job.remote)) throw new Error('请选择视频并填写每条视频的标题。');
     if ([...title].length > 20) throw new Error(`标题超过 20 个字符：${title}`);
-    if (!video.type.startsWith('video/')) throw new Error(`请选择视频文件：${video.name}`);
+    if (video && !video.type.startsWith('video/')) throw new Error(`请选择视频文件：${video.name}`);
   }
 
   async function publish(job) {
@@ -305,12 +382,14 @@
       const uploading = pageElements('[role="progressbar"], .upload-progress, .uploading').some(visible);
       return enabled(candidate) && !uploading ? candidate : null;
     }, '等待发布就绪', 15 * 60 * 1000);
+    if (job.remote?.ai_generated) await configureAiDeclaration();
     await configureSchedule(scheduleAt);
     await waitFor(() => {
       const candidate = publishButton(scheduled);
       return enabled(candidate) ? candidate : null;
     }, '等待发布按钮可用');
     await actionPause('提交发布前停顿');
+    await reportBridge(job, 'submitting');
     controller.signal.throwIfAborted();
     interruption();
     if (titleInput()?.value !== title || !contentEditor() || !hashtagsMatch(tags)) {
@@ -322,22 +401,25 @@
     } else if (scheduleEnabled()) {
       throw new Error('平台仍处于定时发布模式，已停止提交。');
     }
+    if (job.remote?.ai_generated && !aiDeclarationSelected()) throw new Error('AI 内容声明未保持选中，已停止提交。');
     const button = publishButton(scheduled);
     if (!enabled(button)) throw new Error('发布按钮状态发生变化，已停止提交。');
     submitted = true;
     button.click();
+    await reportBridge(job, 'submitted');
     status(`已提交${scheduled ? '官方定时发布' : '发布'}，正在等待平台成功提示；请勿重复点击……`);
     await waitFor(() => location.pathname === '/publish/success'
       || pageElements('[role="alert"], .d-message, .el-message, .publish-success, .success-title, h1, h2, h3, p, div')
       .find(element => visible(element) && element.childElementCount === 0
         && /^(发布成功|笔记发布成功|发布成功，.*|发布成功！.*|定时发布设置成功|定时发布成功|预约成功|预约发布成功)$/.test(element.textContent.trim())), '等待平台发布成功提示', 120000);
+    await reportBridge(job, 'observed_success', '平台显示成功或跳转官方成功页，作品状态仍需在内容管理核实。');
     status(scheduled ? `平台已显示提交成功，预约时间：${scheduleAt.replace('T', ' ')}（北京时间）。请到内容管理核实定时笔记。` : '平台已显示发布成功。');
   }
 
   function renderQueue() {
     const container = panel.querySelector('[data-queue]');
     container.replaceChildren();
-    const files = [...panel.querySelector('[data-files]').files];
+    const files = bridgeJobs.length ? bridgeJobs : [...panel.querySelector('[data-files]').files];
     files.forEach((file, index) => {
       const row = document.createElement('fieldset');
       row.dataset.queueIndex = index;
@@ -347,8 +429,12 @@
         <label>Hashtag（可选）<input data-job-hashtags style="box-sizing:border-box;width:100%" placeholder="#旅行 #生活"></label>
         <label>预约时间（北京时间，可选，留空立即发布）<input data-job-schedule type="datetime-local" step="60" style="width:100%"></label>
         <span data-job-result>待发布</span>`;
-      row.querySelector('legend').textContent = `${index + 1}. ${file.name}`;
-      row.querySelector('[data-job-title]').value = [...file.name.replace(/\.[^.]+$/, '')].slice(0, 20).join('');
+      row.querySelector('legend').textContent = `${index + 1}. ${file.file_name || file.name}`;
+      row.querySelector('[data-job-title]').value = file.title || [...file.name.replace(/\.[^.]+$/, '')].slice(0, 20).join('');
+      if (bridgeJobs.length) {
+        row.querySelector('[data-job-hashtags]').value = Array.isArray(file.hashtags) ? file.hashtags.join(' ') : file.hashtags || '';
+        row.querySelector('[data-job-schedule]').value = file.schedule_at || '';
+      }
       container.append(row);
     });
   }
@@ -357,14 +443,15 @@
     const files = [...panel.querySelector('[data-files]').files];
     const rows = [...panel.querySelectorAll('[data-queue-index]')];
     const jobs = rows.map((row, index) => ({
-      video: files[index],
+      video: bridgeJobs.length ? null : files[index],
+      remote: bridgeJobs[index],
       title: row.querySelector('[data-job-title]').value.trim(),
       tags: parseHashtags(row.querySelector('[data-job-hashtags]').value),
       scheduleAt: row.querySelector('[data-job-schedule]').value,
       result: row.querySelector('[data-job-result]'),
     }));
     jobs.forEach(validateJob);
-    return jobs.filter(job => !completedFiles.has(job.video));
+    return jobs.filter(job => !completedFiles.has(job.remote?.id || job.video));
   }
 
   async function runQueue(jobs) {
@@ -373,12 +460,26 @@
       panel.querySelector('[data-progress]').textContent = `当前 ${index + 1} / ${jobs.length}：${job.title}`;
       if (job.result) job.result.textContent = '处理中';
       try {
+        interruption();
+        await reportBridge(job, 'running');
+        if (job.remote) {
+          status(`正在从本机 CLI 接收视频：${job.remote.file_name}……`);
+          const data = await bridgeRequest('GET', `/videos/${encodeURIComponent(job.remote.id)}`, undefined, 'blob');
+          controller.signal.throwIfAborted();
+          job.video = new File([data], job.remote.file_name, { type: data.type });
+        }
         await publish(job);
       } catch (error) {
         if (job.result) job.result.textContent = submitted ? '已提交，需核实结果' : '已停止';
+        if (job.remote) {
+          // 事件写入失败时，保留服务端最后状态，禁止自动重试任务。
+          try { await reportBridge(job, submitted ? 'uncertain' : 'blocked', error.message); }
+          catch (saveError) { error.message += `；执行状态未更新：${saveError.message}`; }
+        }
         throw error;
       }
-      completedFiles.add(job.video);
+      completedFiles.add(job.remote?.id || job.video);
+      if (job.remote) job.video = null;
       if (job.result) job.result.textContent = job.scheduleAt ? '官方预约已提交' : '平台提示发布成功';
       if (index === jobs.length - 1) break;
       await randomPause(pacing.videoMin, pacing.videoMax, '两条视频之间休息');
@@ -409,6 +510,10 @@
       <details open><summary>使用当前网页登录的账号</summary>
         <p>视频可多选，每条填写标题、hashtag 和可选预约时间。点击开始后自动依次提交。</p>
         <a href="/publish/publish?source=official" target="_self">打开空白发布页</a>
+        <details><summary>连接本机 CLI 任务</summary>
+          <input data-bridge-url type="password" style="box-sizing:border-box;width:100%" placeholder="粘贴本机任务连接地址">
+          <button data-connect type="button">连接本机任务</button>
+        </details>
         <label style="display:block">视频 <input data-files type="file" accept="video/*" multiple></label>
         <div data-queue></div>
         <details><summary>停顿和休息设置（秒）</summary>
@@ -428,7 +533,17 @@
     const start = panel.querySelector('[data-start]');
     const stop = panel.querySelector('[data-stop]');
     const files = panel.querySelector('[data-files]');
-    files.addEventListener('change', renderQueue);
+    files.addEventListener('change', () => { bridgeJobs = []; renderQueue(); });
+    const connect = panel.querySelector('[data-connect]');
+    connect.addEventListener('click', async () => {
+      if (running) return;
+      connect.disabled = true;
+      start.disabled = true;
+      files.disabled = true;
+      try { await connectBridge(); }
+      catch (error) { status(error.message); }
+      finally { connect.disabled = false; start.disabled = submitted; files.disabled = false; }
+    });
     stop.addEventListener('click', () => controller?.abort());
     start.addEventListener('click', async () => {
       if (running) return;
@@ -436,6 +551,7 @@
       controller = new AbortController();
       start.disabled = true;
       stop.disabled = false;
+      connect.disabled = true;
       for (const field of panel.querySelectorAll('input')) field.disabled = true;
       try {
         pacing = readPacing();
@@ -448,6 +564,7 @@
         running = false;
         start.disabled = submitted;
         stop.disabled = true;
+        connect.disabled = false;
         for (const field of panel.querySelectorAll('input')) field.disabled = false;
       }
     });

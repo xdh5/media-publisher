@@ -1,0 +1,207 @@
+"""把本地视频任务交给小红书油猴脚本，并保存执行状态；不控制浏览器。"""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import mimetypes
+import secrets
+import shutil
+import threading
+import uuid
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+
+def timestamp() -> str:
+    """使用带时区时间保存执行事件。"""
+    return datetime.now(timezone.utc).isoformat()
+
+
+class PublishingSession:
+    """一个本机任务会话只允许一个浏览器执行端领取。"""
+
+    def __init__(self, manifest_path: Path, state_path: Path):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        self.jobs = {}
+        for item in manifest["jobs"]:
+            job_id = str(item["id"])
+            video = Path(item["video_path"]).expanduser().resolve()
+            if job_id in self.jobs:
+                raise ValueError("任务 ID 不能重复")
+            if not video.is_file() or not (mimetypes.guess_type(video.name)[0] or "").startswith("video/"):
+                raise ValueError(f"任务视频不存在或类型无效：{video}")
+            if not item["title"].strip() or len(item["title"]) > 20:
+                raise ValueError(f"任务标题须为一至二十个字符：{item['title']}")
+            self.jobs[job_id] = {**item, "id": job_id, "video_path": str(video), "file_name": video.name}
+        if not self.jobs:
+            raise ValueError("发布任务不能为空")
+        self.state_path = state_path
+        self.token = secrets.token_urlsafe(32)
+        self.lock = threading.Lock()
+        self.client_id = None
+        self.state = {"session_id": uuid.uuid4().hex, "created_at": timestamp(),
+                      "manifest_path": str(manifest_path), "jobs": [
+                          {"id": job_id, "title": item["title"], "schedule_at": item.get("schedule_at") or "",
+                           "status": "queued", "events": []} for job_id, item in self.jobs.items()]}
+
+    def save(self) -> None:
+        """完整保存事件，提交结果不明确的任务保留原状态供核实。"""
+        temporary = self.state_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(self.state_path)
+
+    def public_state(self) -> dict:
+        """状态输出不包含连接令牌或视频绝对路径。"""
+        return {key: value for key, value in self.state.items() if key != "connect_url"}
+
+
+def create_handler(session: PublishingSession):
+    """只提供本次清单的视频及受令牌保护的任务接口。"""
+    class SessionHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            """不把连接信息和任务路径输出到访问日志。"""
+
+        def respond(self, status: int, payload: dict) -> None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def authorized(self) -> bool:
+            token = self.headers.get("X-Publisher-Token", "")
+            if not hmac.compare_digest(token.encode("utf-8"), session.token.encode("utf-8")):
+                self.respond(403, {"error": "本机任务连接令牌无效"})
+                return False
+            return True
+
+        def owns_session(self) -> bool:
+            if session.client_id != self.headers.get("X-Publisher-Client") or session.client_id is None:
+                self.respond(409, {"error": "请先领取本机任务；一个会话只允许一个浏览器执行端"})
+                return False
+            return True
+
+        def do_GET(self):
+            """读取会话、状态或清单中的指定视频。"""
+            if not self.authorized():
+                return
+            route = urlsplit(self.path).path
+            if route == "/session":
+                with session.lock:
+                    states = {item["id"]: item["status"] for item in session.state["jobs"]}
+                    jobs = [{key: value for key, value in item.items() if key != "video_path"}
+                            for item in session.jobs.values()]
+                    for item in jobs:
+                        item["status"] = states[item["id"]]
+                    self.respond(200, {"session_id": session.state["session_id"], "jobs": jobs})
+            elif route == "/status":
+                with session.lock:
+                    self.respond(200, session.public_state())
+            elif route.startswith("/videos/"):
+                if not self.owns_session():
+                    return
+                job_id = unquote(route.removeprefix("/videos/"))
+                if job_id not in session.jobs:
+                    self.respond(404, {"error": "任务不存在"})
+                    return
+                source = Path(session.jobs[job_id]["video_path"])
+                self.send_response(200)
+                self.send_header("Content-Type", mimetypes.guess_type(source.name)[0])
+                self.send_header("Content-Length", str(source.stat().st_size))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                with source.open("rb") as stream:
+                    shutil.copyfileobj(stream, self.wfile)
+            else:
+                self.respond(404, {"error": "接口不存在"})
+
+        def do_POST(self):
+            """领取执行权或保存脚本观察到的执行事件。"""
+            if not self.authorized():
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 65536:
+                self.respond(400, {"error": "任务事件大小无效"})
+                return
+            try:
+                body = json.loads(self.rfile.read(length))
+                route = urlsplit(self.path).path
+                with session.lock:
+                    if route == "/claim":
+                        client_id = self.headers.get("X-Publisher-Client")
+                        if not client_id or session.client_id not in (None, client_id):
+                            self.respond(409, {"error": "本机任务已被其他浏览器执行端领取"})
+                            return
+                        session.client_id = client_id
+                        self.respond(200, {"claimed": True})
+                        return
+                    if route != "/events":
+                        self.respond(404, {"error": "接口不存在"})
+                        return
+                    if not self.owns_session():
+                        return
+                    job = next(item for item in session.state["jobs"] if item["id"] == body["id"])
+                    transitions = {"queued": {"running", "blocked"},
+                                   "running": {"submitting", "blocked"},
+                                   "submitting": {"submitted", "observed_success", "blocked", "uncertain"},
+                                   "submitted": {"observed_success", "uncertain"}}
+                    if body["status"] not in transitions.get(job["status"], set()):
+                        self.respond(409, {"error": "任务状态不允许重复执行或重复提交，请先核实平台结果"})
+                        return
+                    job["status"] = body["status"]
+                    if body.get("title"):
+                        job["title"] = body["title"]
+                    if "schedule_at" in body:
+                        job["schedule_at"] = body["schedule_at"]
+                    job["events"].append({"at": timestamp(), "status": body["status"],
+                                          "message": str(body.get("message") or ""),
+                                          "title": body.get("title"), "schedule_at": body.get("schedule_at")})
+                    session.save()
+                    self.respond(200, {"saved": True})
+            except (ValueError, KeyError, StopIteration) as error:
+                self.respond(400, {"error": f"任务事件无效：{error}"})
+
+    return SessionHandler
+
+
+def main() -> None:
+    """启动本机传输服务，或读取已保存的脚本执行状态。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    serve = commands.add_parser("serve", help="把发布清单交给油猴脚本")
+    serve.add_argument("--manifest", required=True, help="通用视频任务清单 JSON")
+    serve.add_argument("--state", help="执行状态文件；默认在清单旁生成唯一文件")
+    serve.add_argument("--port", type=int, default=0, help="本机端口，默认自动分配")
+    status = commands.add_parser("status", help="读取已保存的执行状态")
+    status.add_argument("--state", required=True, help="本次执行状态文件")
+    args = parser.parse_args()
+    if args.command == "status":
+        state = json.loads(Path(args.state).read_text(encoding="utf-8"))
+        state.pop("connect_url", None)
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+        return
+    manifest_path = Path(args.manifest).resolve()
+    state_path = Path(args.state).resolve() if args.state else manifest_path.with_name(f"publisher-session-{uuid.uuid4().hex[:12]}.json")
+    if state_path.exists():
+        raise ValueError("执行状态文件已存在，请保留原回执并使用新的文件路径")
+    session = PublishingSession(manifest_path, state_path)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), create_handler(session))
+    session.state["connect_url"] = f"http://127.0.0.1:{server.server_port}/#{session.token}"
+    session.save()
+    print(json.dumps({"state_path": str(state_path), "notice": "连接地址已写入执行状态文件，使用油猴面板连接并开始发布。"}, ensure_ascii=False), flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
