@@ -43,47 +43,8 @@ Hashtag 通过页面的话题联想列表选择，并检查编辑器中实际插
 
 素材仅交给小红书网页原有上传控件，不读取 Cookie，不发送到其他服务，不持久化保存本地素材或发布信息。脚本依赖创作中心页面结构，平台改版可能需要更新选择器；使用油猴不代表平台授权，也不保证降低账号处罚风险。
 
-## 从本机 CLI 接收任务
+## 自动接收任务
 
-安装或更新到脚本 1.5.0 以上，并允许 Tampermonkey 连接 `127.0.0.1`。CLI 不启动或控制浏览器，上传、填写、话题选择、官方预约和发布仍由同一个油猴脚本执行，不使用账号组。
+安装 1.5.0 或以上版本并允许脚本连接 `127.0.0.1`。保持目标发布页可见，脚本会自动接收本机任务并提交。已选本地视频或正在编辑时不会领取新任务。多个可见窗口只有第一个领取的页面执行，请勿同时打开不同账号的发布页。
 
-在任意有 Python 3.10 以上的本机环境准备 UTF-8 JSON 清单：
-
-```json
-{
-  "jobs": [
-    {
-      "id": "video-001",
-      "video_path": "C:/Videos/视频.mp4",
-      "title": "视频标题",
-      "hashtags": "#旅行 #生活",
-      "schedule_at": "",
-      "ai_generated": false
-    }
-  ]
-}
-```
-
-每条 `id` 唯一，`video_path` 指向本机视频。`schedule_at` 留空立即发布，官方预约填北京时间 `YYYY-MM-DDTHH:mm`。`hashtags` 可用字符串或字符串数组。需要平台 AI 声明时设置 `ai_generated: true`，脚本会选择并核实「笔记含AI合成内容」，未生效时停止。以上字段只描述发布任务，不依赖内容来源或 Factory。
-
-在 Publisher 根目录运行：
-
-```powershell
-python userscripts/xiaohongshu_bridge.py serve --manifest "发布任务.json"
-```
-
-运行 `serve` 即授权整批自动发布。保持目标账号的[发布页](https://creator.xiaohongshu.com/publish/publish?source=official)可见，不要同时打开不同账号的发布页。脚本每四秒尝试连接 `127.0.0.1:43871`，领取成功后自动上传并提交，无需粘贴地址或点击开始。已选本地文件或正在编辑时不会接单。多窗口只有第一个领取的页面执行，不按账号筛选。五分钟无人领取则关闭服务，批次结束或失败后自动关闭。运行期间保持页面和 CLI 打开。
-
-首次连接信任当前本机服务，配对密钥保存在用户目录 `.media-publisher/xiaohongshu.key` 和油猴脚本存储中，以后校验服务签名。首次使用请确保端口由自己的 Publisher 占用。首次领取后只接受已配对的脚本。需要重新配对时先关闭本机服务，清除该脚本的油猴存储，并删除用户目录下的 `.media-publisher/xiaohongshu.paired`，下次运行时自动配对。服务只提供清单内的视频，不读取浏览器 Cookie。状态文件仅记录任务进展，不含连接令牌。
-
-读取执行状态：
-
-```powershell
-python userscripts/xiaohongshu_bridge.py status --state "本次执行状态文件.json"
-```
-
-该命令隐藏连接令牌。`queued` 表示未执行，`running` 表示已开始，`submitting` 表示已保存提交意图，`submitted` 表示已点击提交，`observed_success` 表示脚本观察到平台成功提示，`blocked` 表示提交前停止，`uncertain` 表示提交后结果不明。脚本观察结果不等于平台作品核实；需到内容管理核实真实作品、状态及预约时间。
-
-执行事件逐条写入本地状态文件。脚本重载、页面整页刷新或服务退出后不自动恢复提交。领取冲突、执行中或不明状态会阻止再次领取，避免重复发布。先核实平台结果，再为剩余任务生成新清单和新会话；原状态文件保留。结束后使用 `Ctrl+C` 关闭服务。
-
-队列结束后也可以执行 `python userscripts/xiaohongshu_bridge.py stop --state "本次执行状态文件.json"` 关闭后台服务。服务关闭时清除连接令牌并保存关闭时间，已提交的预约仍由平台执行。
+配对失败时请参阅 [Factory 本机任务说明](https://github.com/xdh5/media-factory/blob/main/mcp/publishing/xiaohongshu.md)。
