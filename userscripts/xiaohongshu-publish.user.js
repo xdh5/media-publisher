@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.5.0
+// @version      1.5.1
 // @description  使用当前网页账号发布批量视频，支持话题标签、可选官方预约、操作停顿和分批休息。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
@@ -263,31 +263,6 @@
       && !element.classList.contains('disabled');
   }
 
-  function aiDeclarationControl() {
-    return pageElements('.d-select-wrapper').find(element => {
-      if (!visible(element)) return false;
-      const label = element.querySelector('.d-select-content') || element;
-      return /^(添加内容类型声明|内容来源声明|笔记含AI合成内容|虚构演绎，仅供娱乐|内容包含营销广告)$/.test(label.textContent.replace(/\s/g, ''));
-    });
-  }
-
-  function aiDeclarationSelected() {
-    const control = aiDeclarationControl();
-    return control && (control.querySelector('.d-select-content') || control).textContent.replace(/\s/g, '') === '笔记含AI合成内容';
-  }
-
-  async function configureAiDeclaration() {
-    const control = await waitFor(aiDeclarationControl, '查找 AI 内容声明', 15000);
-    if (aiDeclarationSelected()) return;
-    await actionPause('设置 AI 内容声明前停顿');
-    (control.querySelector('.d-select-content') || control).click();
-    const option = await waitFor(() => pageElements('.declaration-drop-down .d-option-content')
-      .find(element => visible(element) && element.textContent.replace(/\s/g, '') === '笔记含AI合成内容'), '查找 AI 声明选项', 10000);
-    await actionPause('选择 AI 声明前停顿');
-    option.click();
-    await waitFor(() => aiDeclarationSelected() && !pageElements('.declaration-drop-down').some(visible), '确认 AI 内容声明', 10000);
-  }
-
   function fillTitle(element, text) {
     const prototype = element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, text);
@@ -396,7 +371,6 @@
       const uploading = pageElements('[role="progressbar"], .upload-progress, .uploading').some(visible);
       return enabled(candidate) && !uploading ? candidate : null;
     }, '等待发布就绪', 15 * 60 * 1000);
-    if (job.remote?.ai_generated) await configureAiDeclaration();
     await configureSchedule(scheduleAt);
     await waitFor(() => {
       const candidate = publishButton(scheduled);
@@ -415,7 +389,6 @@
     } else if (scheduleEnabled()) {
       throw new Error('平台仍处于定时发布模式，已停止提交。');
     }
-    if (job.remote?.ai_generated && !aiDeclarationSelected()) throw new Error('AI 内容声明未保持选中，已停止提交。');
     const button = publishButton(scheduled);
     if (!enabled(button)) throw new Error('发布按钮状态发生变化，已停止提交。');
     submitted = true;
