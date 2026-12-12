@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.4.0
+// @version      1.5.0
 // @description  使用当前网页账号发布批量视频，支持话题标签、可选官方预约、操作停顿和分批休息。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
 // @sandbox      raw
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      127.0.0.1
 // @noframes
 // @license      GPL-2.0-only
@@ -30,15 +32,47 @@
   let pacing;
   const completedFiles = new Set();
   const clientId = crypto.randomUUID();
-  let bridge;
+  const bridge = { base: 'http://127.0.0.1:43871', token: '' };
   let bridgeJobs = [];
+  let discovering = false;
+
+  async function sign(key, message) {
+    const encode = value => new TextEncoder().encode(value);
+    const signer = await crypto.subtle.importKey('raw', encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const signature = await crypto.subtle.sign('HMAC', signer, encode(message));
+    return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function discover() {
+    const nonce = crypto.randomUUID();
+    const saved = GM_getValue('publisherKey', '');
+    const pairing = saved ? await sign(saved, nonce) : 'first';
+    const offer = await new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'POST', url: bridge.base + '/discover', responseType: 'json',
+        anonymous: true, redirect: 'error', timeout: 3000,
+        headers: { 'X-Publisher-Nonce': nonce, 'X-Publisher-Pair': pairing },
+        onload: response => response.status === 403
+          ? reject(new Error('本机配对未通过，请查看 Publisher 配对说明。'))
+          : resolve(response.status === 200 ? response.response : null),
+        onerror: () => resolve(null), ontimeout: () => resolve(null), onabort: () => resolve(null),
+      });
+    });
+    if (!offer?.available) return null;
+    const key = saved || offer.key;
+    if (!/^[a-f0-9]{64}$/.test(key) || !/^[A-Za-z0-9_-]{43}$/.test(offer.token)) return null;
+    const proof = await sign(key, nonce + ':' + offer.token);
+    if (proof !== offer.proof) throw new Error('本机服务配对信息不匹配，未领取任务。');
+    if (!saved) GM_setValue('publisherKey', key);
+    return offer.token;
+  }
 
   function bridgeRequest(method, path, body, responseType = 'json') {
     const signal = responseType === 'blob' ? controller?.signal : null;
     let abort;
     const pending = new Promise((resolve, reject) => {
       const request = GM_xmlhttpRequest({
-        method, url: `${bridge.base}${path}`, responseType, timeout: responseType === 'blob' ? 900000 : 15000,
+        method, anonymous: true, redirect: 'error', url: `${bridge.base}${path}`, responseType, timeout: responseType === 'blob' ? 900000 : 15000,
         headers: { 'X-Publisher-Token': bridge.token, 'X-Publisher-Client': clientId, 'Content-Type': 'application/json' },
         data: body ? JSON.stringify(body) : undefined,
         onload: response => response.status >= 200 && response.status < 300
@@ -53,26 +87,6 @@
       if (signal?.aborted) abort();
     });
     return pending.finally(() => signal?.removeEventListener('abort', abort));
-  }
-
-  async function connectBridge() {
-    const address = new URL(panel.querySelector('[data-bridge-url]').value.trim());
-    if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || !address.hash.slice(1)) {
-      throw new Error('请填写 CLI 生成的本机任务连接地址。');
-    }
-    bridgeJobs = [];
-    panel.querySelector('[data-files]').value = '';
-    renderQueue();
-    bridge = { base: address.origin, token: address.hash.slice(1) };
-    const session = await bridgeRequest('GET', '/session');
-    if (session.jobs.some(job => !['queued', 'observed_success'].includes(job.status))) {
-      throw new Error('会话存在执行中、已停止或结果不明的任务，请先核实平台结果，再准备新的待发清单。');
-    }
-    await bridgeRequest('POST', '/claim', {});
-    bridgeJobs = session.jobs.filter(job => job.status === 'queued');
-    panel.querySelector('[data-files]').value = '';
-    renderQueue();
-    status(`已连接本机任务，待发 ${bridgeJobs.length} 条。点击开始后由本油猴脚本执行。`);
   }
 
   async function reportBridge(job, state, message = '') {
@@ -350,8 +364,8 @@
     validateJob(job);
     if (!location.pathname.startsWith('/publish/publish')) throw new Error('请先打开小红书创作中心的发布页面。');
     if (submitted) throw new Error('本页已点击过发布。请先核实平台结果，发布下一篇时重新打开发布页。');
-    if (titleInput() || contentEditor()) throw new Error('当前页面已有编辑内容，请重新打开空白发布页后开始。');
-    status('正在检查当前发布页和登录状态……');
+    if (titleInput() || contentEditor()) throw new Error('当前页面已有编辑内容，已停止，避免覆盖草稿。');
+    status('正在定位视频上传入口……');
     const tab = await waitFor(() => pageElements('.creator-tab, [role="tab"], .tab-item')
       .find(element => visible(element) && element.textContent.trim() === '上传视频'), '查找视频发布入口');
     await actionPause('切换发布类型前停顿');
@@ -423,7 +437,6 @@
     files.forEach((file, index) => {
       const row = document.createElement('fieldset');
       row.dataset.queueIndex = index;
-      row.style.cssText = 'margin:8px 0;min-width:0';
       row.innerHTML = `<legend></legend>
         <label>标题<input data-job-title style="box-sizing:border-box;width:100%"></label>
         <label>Hashtag（可选）<input data-job-hashtags style="box-sizing:border-box;width:100%" placeholder="#旅行 #生活"></label>
@@ -447,7 +460,7 @@
       remote: bridgeJobs[index],
       title: row.querySelector('[data-job-title]').value.trim(),
       tags: parseHashtags(row.querySelector('[data-job-hashtags]').value),
-      scheduleAt: row.querySelector('[data-job-schedule]').value,
+      scheduleAt: bridgeJobs[index]?.schedule_at || row.querySelector('[data-job-schedule]').value,
       result: row.querySelector('[data-job-result]'),
     }));
     jobs.forEach(validateJob);
@@ -488,13 +501,6 @@
       }
       status('正在等待平台返回空白发布页……');
       const blankPage = () => location.pathname.startsWith('/publish/publish') && !titleInput() && !contentEditor();
-      const next = await waitFor(() => blankPage() ? true : pageElements('a, button, [role="button"]')
-        .find(element => visible(element) && /^(再发一篇|继续发布|发布下一篇)$/.test(element.textContent.trim())),
-      '查找下一篇发布入口', 60000);
-      if (next !== true) {
-        await actionPause('打开下一篇发布页前停顿');
-        next.click();
-      }
       await waitFor(blankPage, '返回空白发布页', 60000);
       submitted = false;
     }
@@ -502,56 +508,100 @@
   }
 
   function mount() {
-    panel = document.createElement('section');
-    panel.id = 'media-publisher-xiaohongshu';
-    panel.style.cssText = 'position:fixed;right:20px;top:80px;width:320px;z-index:2147483647;background:white;color:#222;border:1px solid #ddd;border-radius:12px;padding:16px;box-shadow:0 4px 24px #0003;font:14px/1.6 sans-serif;max-height:80vh;overflow:auto';
+    const host = document.createElement('section');
+    host.id = 'media-publisher-xiaohongshu';
+    host.style.cssText = 'position:fixed;right:20px;top:76px;width:min(348px,calc(100vw - 40px));z-index:2147483647';
+    panel = host.attachShadow({ mode: 'closed' });
+    capturedRoots.delete(panel);
     panel.innerHTML = `
-      <strong>小红书本地发布</strong>
-      <details open><summary>使用当前网页登录的账号</summary>
-        <p>视频可多选，每条填写标题、hashtag 和可选预约时间。点击开始后自动依次提交。</p>
-        <a href="/publish/publish?source=official" target="_self">打开空白发布页</a>
-        <details><summary>连接本机 CLI 任务</summary>
-          <input data-bridge-url type="password" style="box-sizing:border-box;width:100%" placeholder="粘贴本机任务连接地址">
-          <button data-connect type="button">连接本机任务</button>
-        </details>
-        <label style="display:block">视频 <input data-files type="file" accept="video/*" multiple></label>
-        <div data-queue></div>
+      <style>
+        *{box-sizing:border-box}
+        section{background:#fff;color:#26262b;border:1px solid #0000000d;border-radius:22px;
+          box-shadow:0 12px 44px #38121c1c,0 2px 8px #38121c09;font:14px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;
+          max-height:calc(100vh - 96px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+        header,summary,footer,.pick,legend,aside{display:flex;align-items:center;gap:10px}
+        header{padding:18px;background:linear-gradient(115deg,#fff0f3,#fff 94%)}
+        svg{width:20px;height:20px;flex:none;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+        header>svg{width:38px;height:38px;border-radius:13px;padding:8px;background:#ff2442;color:white}
+        strong{font-size:17px;letter-spacing:.2px}
+        small{font-size:12px;color:#767681;display:block}
+        button,input{font:inherit;color:inherit}
+        button,summary,.pick{cursor:pointer}
+        button{border:0;font-weight:600;border-radius:30px;background:#f4f4f6;height:40px;padding:0 20px}
+        button:hover,.pick:hover{filter:brightness(.97)}
+        button:disabled{cursor:default;opacity:.48}
+        [data-fold]{margin-left:auto;width:30px;height:30px;padding:5px;background:white;color:#666}
+        [aria-expanded=false] svg{transform:rotate(180deg)}
+        main{padding:0 18px 16px}
+        aside{font-size:12px;margin:0 0 14px;color:#686873;gap:7px}
+        aside:before{content:"";width:7px;height:7px;border-radius:50%;background:#ff2442;box-shadow:0 0 0 3px #ffeff2;margin-left:4px}
+        .pick{position:relative;justify-content:center;border:1px dashed #ffadba;color:#e61938;
+          background:#fff7f8;border-radius:14px;padding:15px;font-weight:600}
+        .pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+        .pick:focus-within{outline:2px solid #ff2442}
+        fieldset{border:1px solid #eeeef1;border-radius:14px;margin:14px 0 0;padding:12px;min-width:0}
+        legend{display:block;max-width:99%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+        fieldset label,details label{display:block;font-size:12px;color:#686873;margin:6px 0}
+        input:not([type=file]){color:#26262b;background:#fafafa;border:1px solid #ebebee;padding:7px;border-radius:8px;margin-top:3px;font-size:13px}
+        input:focus{outline-color:#ff2442}
+        details{margin:14px 0}
+        summary{font-size:13px;color:#555562;list-style:none;padding:4px 0}
+        summary:after{content:"";border:solid #999;border-width:0 1.5px 1.5px 0;padding:3px;margin:0 5px 3px auto;transform:rotate(45deg)}
+        details[open] summary:after{transform:rotate(225deg)}
+        details label{display:flex;align-items:center;justify-content:space-between}
+        [data-start]{background:#ff2442;color:white;flex:1}
+        [data-job-result],[data-progress]{color:#e61938;font-size:12px;overflow-wrap:anywhere}
+        p{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+        p:empty{display:none}
+        [data-status]{font-size:12px;background:#f7f7f9;padding:10px;border-radius:10px;margin-bottom:0;color:#64646f}
+      </style>
+      <section>
+        <header>
+          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="5"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>
+          <div><strong>小红书本地发布</strong><small>使用当前网页登录的账号</small></div>
+          <button data-fold aria-label="收起或展开面板" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+        </header>
+        <main>
+          <aside>自动接收本机任务 · 收到后直接发布</aside>
+          <label class="pick"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>选择视频<small>支持多选</small><input data-files type="file" accept="video/*" multiple></label>
+          <div data-queue></div>
         <details><summary>停顿和休息设置（秒）</summary>
-          <label>操作间停顿下限 <input data-pace="actionMin" type="number" min="0" step="1" value="2" style="width:70px"></label><br>
-          <label>操作间停顿上限 <input data-pace="actionMax" type="number" min="0" step="1" value="5" style="width:70px"></label><br>
-          <label>视频间休息下限 <input data-pace="videoMin" type="number" min="0" step="1" value="60" style="width:70px"></label><br>
-          <label>视频间休息上限 <input data-pace="videoMax" type="number" min="0" step="1" value="120" style="width:70px"></label><br>
-          <label>每发几条长休息（0 关闭）<input data-pace="restEvery" type="number" min="0" step="1" value="5" style="width:60px"></label><br>
+          <label>操作间停顿下限 <input data-pace="actionMin" type="number" min="0" step="1" value="2" style="width:70px"></label>
+          <label>操作间停顿上限 <input data-pace="actionMax" type="number" min="0" step="1" value="5" style="width:70px"></label>
+          <label>视频间休息下限 <input data-pace="videoMin" type="number" min="0" step="1" value="60" style="width:70px"></label>
+          <label>视频间休息上限 <input data-pace="videoMax" type="number" min="0" step="1" value="120" style="width:70px"></label>
+          <label>每发几条长休息（0 关闭）<input data-pace="restEvery" type="number" min="0" step="1" value="5" style="width:60px"></label>
           <label>长休息时长 <input data-pace="restSeconds" type="number" min="0" step="1" value="300" style="width:70px"></label>
         </details>
-        <p data-progress role="status"></p>
-        <button data-start type="button">开始自动发布</button>
-        <button data-stop type="button" disabled>停止</button>
-      </details>
-      <p data-status role="status" style="white-space:pre-wrap;margin-bottom:0">请先在网页登录，再打开空白发布页。</p>`;
-    document.body.append(panel);
+          <p data-progress role="status"></p>
+          <footer><button data-start disabled>开始发布</button><button data-stop disabled>停止</button></footer>
+          <p data-status role="status">等待本机任务，也可手动选择视频。</p>
+        </main>
+      </section>`;
+    document.body.append(host);
     const start = panel.querySelector('[data-start]');
     const stop = panel.querySelector('[data-stop]');
     const files = panel.querySelector('[data-files]');
-    files.addEventListener('change', () => { bridgeJobs = []; renderQueue(); });
-    const connect = panel.querySelector('[data-connect]');
-    connect.addEventListener('click', async () => {
-      if (running) return;
-      connect.disabled = true;
-      start.disabled = true;
-      files.disabled = true;
-      try { await connectBridge(); }
-      catch (error) { status(error.message); }
-      finally { connect.disabled = false; start.disabled = submitted; files.disabled = false; }
+    const fold = panel.querySelector('[data-fold]');
+    fold.onclick = () => {
+      const main = panel.querySelector('main');
+      main.hidden = !main.hidden;
+      fold.setAttribute('aria-expanded', String(!main.hidden));
+    };
+    files.addEventListener('change', () => {
+      bridgeJobs = [];
+      renderQueue();
+      start.disabled = submitted || !files.files.length;
+      status(files.files.length ? '请核对每条视频的标题、话题和预约时间。' : '等待本机任务。');
     });
     stop.addEventListener('click', () => controller?.abort());
-    start.addEventListener('click', async () => {
+
+    async function execute() {
       if (running) return;
       running = true;
       controller = new AbortController();
       start.disabled = true;
       stop.disabled = false;
-      connect.disabled = true;
       for (const field of panel.querySelectorAll('input')) field.disabled = true;
       try {
         pacing = readPacing();
@@ -562,12 +612,52 @@
         status(`${error.name === 'AbortError' ? '已停止自动操作。' : error.message}${submitted ? '\n已点击过发布，请到平台核实结果；脚本不会重复提交。' : ''}`);
       } finally {
         running = false;
-        start.disabled = submitted;
+        start.disabled = submitted || !files.files.length;
         stop.disabled = true;
-        connect.disabled = false;
         for (const field of panel.querySelectorAll('input')) field.disabled = false;
       }
-    });
+    }
+    start.onclick = () => { if (files.files.length && !bridgeJobs.length) execute(); };
+
+    function idle() {
+      return !running && !submitted && !bridgeJobs.length && !files.files.length
+        && location.pathname === '/publish/publish' && document.visibilityState === 'visible';
+    }
+
+    async function receive() {
+      if (discovering || !idle()) return;
+      discovering = true;
+      try {
+        const token = await discover();
+        if (!token || !idle() || titleInput() || contentEditor()) return;
+        bridge.token = token;
+        const session = await bridgeRequest('GET', '/session');
+        if (!idle() || !session.jobs.length || session.jobs.some(job => job.status !== 'queued')) return;
+        files.disabled = true;
+        await bridgeRequest('POST', '/claim', {});
+        bridgeJobs = session.jobs;
+        try {
+          if (document.visibilityState !== 'visible' || location.pathname !== '/publish/publish') {
+            throw new Error('领取时发布页已切换，已停止。');
+          }
+          renderQueue();
+          readPacing();
+          readJobs();
+        } catch (error) {
+          await reportBridge({ remote: bridgeJobs[0] }, 'blocked', error.message);
+          throw error;
+        }
+        await execute();
+      } catch (error) {
+        status(error.message);
+      } finally {
+        discovering = false;
+        if (!running) files.disabled = false;
+      }
+    }
+    document.addEventListener('visibilitychange', receive);
+    setInterval(receive, 4000);
+    receive();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true });

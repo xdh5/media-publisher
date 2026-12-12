@@ -6,6 +6,7 @@ import argparse
 import hmac
 import json
 import mimetypes
+import os
 import secrets
 import shutil
 import threading
@@ -15,6 +16,19 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+PORT = 43871
+KEY_PATH = Path.home() / ".media-publisher" / "xiaohongshu.key"
+
+
+def pairing_key() -> str:
+    """在当前用户目录保存本机配对密钥，不随任务清单传递。"""
+    path = KEY_PATH
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not path.exists():
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+            stream.write(secrets.token_hex(32))
+    return path.read_text(encoding="ascii").strip()
 
 
 def timestamp() -> str:
@@ -42,6 +56,9 @@ class PublishingSession:
             raise ValueError("发布任务不能为空")
         self.state_path = state_path
         self.token = secrets.token_urlsafe(32)
+        self.key = pairing_key()
+        self.paired = KEY_PATH.with_suffix(".paired")
+        self.deadline = time.monotonic() + 300
         self.lock = threading.Lock()
         self.client_id = None
         self.state = {"session_id": uuid.uuid4().hex, "created_at": timestamp(),
@@ -57,7 +74,7 @@ class PublishingSession:
 
     def public_state(self) -> dict:
         """状态输出不包含连接令牌或视频绝对路径。"""
-        return {key: value for key, value in self.state.items() if key != "connect_url"}
+        return dict(self.state)
 
 
 def create_handler(session: PublishingSession):
@@ -124,6 +141,30 @@ def create_handler(session: PublishingSession):
 
         def do_POST(self):
             """领取执行权或保存脚本观察到的执行事件。"""
+            if self.path == "/discover":
+                # 仅接受本机扩展的专用请求，不开放网页跨域访问。
+                nonce = self.headers.get("X-Publisher-Nonce", "")
+                origin = self.headers.get("Origin", "")
+                if (self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}"
+                        or (origin and not origin.startswith(("chrome-extension://", "moz-extension://")))
+                        or len(nonce) != 36 or not nonce.isascii()):
+                    self.respond(403, {"error": "仅允许本机扩展连接"})
+                    return
+                with session.lock:
+                    if session.client_id or time.monotonic() >= session.deadline:
+                        self.respond(200, {"available": False})
+                        return
+                    signature = hmac.new(session.key.encode(), nonce.encode(), "sha256").hexdigest()
+                    first = not session.paired.exists() and self.headers.get("X-Publisher-Pair") == "first"
+                    if not first and not hmac.compare_digest(signature, self.headers.get("X-Publisher-Pair", "")):
+                        self.respond(403, {"error": "配对信息不匹配"})
+                        return
+                    proof = hmac.new(session.key.encode(), f"{nonce}:{session.token}".encode(), "sha256")
+                    offer = {"available": True, "token": session.token, "proof": proof.hexdigest()}
+                    if first:
+                        offer["key"] = session.key
+                    self.respond(200, offer)
+                return
             if not self.authorized():
                 return
             length = int(self.headers.get("Content-Length", "0"))
@@ -136,10 +177,13 @@ def create_handler(session: PublishingSession):
                 with session.lock:
                     if route == "/claim":
                         client_id = self.headers.get("X-Publisher-Client")
-                        if not client_id or session.client_id not in (None, client_id):
+                        if not client_id or session.client_id or time.monotonic() >= session.deadline:
                             self.respond(409, {"error": "本机任务已被其他浏览器执行端领取"})
                             return
+                        session.paired.touch()
                         session.client_id = client_id
+                        session.state["claimed_at"] = timestamp()
+                        session.save()
                         self.respond(200, {"claimed": True})
                         return
                     if route != "/events":
@@ -178,7 +222,7 @@ def main() -> None:
     serve = commands.add_parser("serve", help="把发布清单交给油猴脚本")
     serve.add_argument("--manifest", required=True, help="通用视频任务清单 JSON")
     serve.add_argument("--state", help="执行状态文件；默认在清单旁生成唯一文件")
-    serve.add_argument("--port", type=int, default=0, help="本机端口，默认自动分配")
+    serve.add_argument("--port", type=int, default=PORT, help="本机端口，油猴默认连接 43871")
     status = commands.add_parser("status", help="读取已保存的执行状态")
     status.add_argument("--state", required=True, help="本次执行状态文件")
     stop = commands.add_parser("stop", help="关闭指定会话，保留脚本执行状态")
@@ -187,7 +231,7 @@ def main() -> None:
     if args.command in {"status", "stop"}:
         path = Path(args.state).resolve()
         state = json.loads(path.read_text(encoding="utf-8"))
-        if args.command == "stop" and state.get("connect_url"):
+        if args.command == "stop" and not state.get("closed_at"):
             path.with_suffix(".stop").touch()
             for _ in range(50):
                 time.sleep(0.1)
@@ -205,20 +249,27 @@ def main() -> None:
         raise ValueError("执行状态文件已存在，请保留原回执并使用新的文件路径")
     session = PublishingSession(manifest_path, state_path)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), create_handler(session))
-    session.state["connect_url"] = f"http://127.0.0.1:{server.server_port}/#{session.token}"
+    session.state["port"] = server.server_port
     session.save()
-    print(json.dumps({"state_path": str(state_path), "notice": "连接地址已写入执行状态文件，使用油猴面板连接并开始发布。"}, ensure_ascii=False), flush=True)
+    print(json.dumps({"state_path": str(state_path), "notice": "等待油猴自动领取并发布，五分钟未领取将关闭。"}, ensure_ascii=False), flush=True)
     stop_path = state_path.with_suffix(".stop")
     try:
         server.timeout = 0.5
         while not stop_path.exists():
             server.handle_request()
+            with session.lock:
+                if not session.client_id and time.monotonic() >= session.deadline:
+                    session.state["expired"] = True
+                    break
+                if any(job["status"] in {"blocked", "uncertain"} for job in session.state["jobs"]):
+                    break
+                if all(job["status"] == "observed_success" for job in session.state["jobs"]):
+                    break
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
         with session.lock:
-            session.state.pop("connect_url", None)
             session.state["closed_at"] = timestamp()
             session.save()
         stop_path.unlink(missing_ok=True)
