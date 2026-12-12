@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书本地发布
 // @namespace    https://github.com/xdh5/media-publisher
-// @version      1.7.2
+// @version      1.8.0
 // @description  粘贴含视频直链的 JSON 数组即可逐条发布，支持本机任务和官方预约。
 // @match        https://creator.xiaohongshu.com/*
 // @run-at       document-start
@@ -30,7 +30,7 @@
   let running = false;
   let controller;
   let submitted = false;
-  const pacing = { actionMin: 2, actionMax: 5, videoMin: 60, videoMax: 120, restEvery: 5, restSeconds: 300 };
+  const pacing = { actionMin: 2, actionMax: 3, videoMin: 60, videoMax: 120, restEvery: 5, restSeconds: 300 };
   const completedFiles = new Set();
   const clientId = crypto.randomUUID();
   const bridge = { base: 'http://127.0.0.1:43871', token: '' };
@@ -419,8 +419,30 @@
         && element.querySelector('.name')?.textContent.trim().replace(/^#/, '') === tag);
   }
 
+  function nextRecommendation(tags) {
+    for (const element of pageElements('.recommend-topic-wrapper .tag')) {
+      if (!visible(element) || element.matches('[disabled], [aria-disabled="true"], .disabled')) continue;
+      const name = element.textContent.trim().replace(/^#/, '').trim();
+      if (name && !tags.includes(name)) return { element, name };
+    }
+  }
+
+  async function fillRecommendedHashtags() {
+    const tags = [];
+    while (tags.length < 4) {
+      await actionPause();
+      const { element, name } = await waitFor(() => nextRecommendation(tags),
+        '等待第 ' + (tags.length + 1) + ' 个不同的推荐话题', 15000);
+      element.click();
+      tags.push(name);
+      await waitFor(() => hashtagsMatch(tags), '确认推荐话题 #' + name, 10000);
+    }
+    return tags;
+  }
+
   async function fillHashtags(tags) {
     if (contentEditor().innerText.trim()) throw new Error('话题编辑区已有内容，请检查空白发布页。');
+    if (tags === undefined) return fillRecommendedHashtags();
     for (let index = 0; index < tags.length; index += 1) {
       const tag = tags[index];
       await actionPause();
@@ -435,7 +457,7 @@
       await waitFor(() => hashtagsMatch(tags.slice(0, index + 1)), `确认话题 #${tag}`, 10000);
       insertEditorText(contentEditor(), ' ');
     }
-    contentEditor().blur();
+    return tags;
   }
 
   function validateJob(job) {
@@ -448,7 +470,7 @@
   }
 
   async function publish(job) {
-    const { video, title, tags, scheduleAt } = job;
+    const { video, title, scheduleAt } = job;
     const scheduled = Boolean(scheduleAt);
     validateJob(job);
     if (!location.pathname.startsWith('/publish/publish')) throw new Error('请先打开小红书创作中心的发布页面。');
@@ -472,7 +494,8 @@
     await waitFor(() => titleInput() && contentEditor(), '等待素材处理和编辑器', 15 * 60 * 1000);
     await actionPause();
     fillTitle(titleInput(), title);
-    await fillHashtags(tags);
+    const tags = await fillHashtags(job.tags);
+    contentEditor().blur();
     if (titleInput().value !== title || !hashtagsMatch(tags)) {
       throw new Error('页面内容与填写内容不一致，已停止，请检查标题和 hashtag。');
     }
@@ -532,7 +555,7 @@
           url, remote: fromBridge ? entry : null,
           key: url || entry.id,
           title: typeof entry.title === 'string' ? entry.title.trim() : '',
-          tags: parseHashtags(Array.isArray(tags) ? tags.join(' ') : tags),
+          tags: entry.hashtags === undefined ? undefined : parseHashtags(Array.isArray(tags) ? tags.join(' ') : tags),
           scheduleAt: time.replace(' ', 'T'),
         };
         validateJob(job);
@@ -680,7 +703,7 @@
         const session = await bridgeRequest('GET', '/session');
         if (!idle() || !session.jobs.length || session.jobs.some(job => job.status !== 'queued')) return;
         json.disabled = true;
-        await bridgeRequest('POST', '/claim', {});
+        await bridgeRequest('POST', '/claim', { recommendedTopics: true });
         claimed = true;
         let jobs;
         try {
