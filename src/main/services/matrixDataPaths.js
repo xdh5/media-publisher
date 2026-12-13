@@ -3,6 +3,7 @@
 import fs from "fs";
 import path from "path";
 import { VIDEO_PUBLISH_CANONICAL } from "../../shared/publishPlatforms.js";
+import { resolveBrowserPublishTarget } from "../../shared/browserPublishTargets.js";
 
 function readPackageName(dir) {
   try {
@@ -83,13 +84,16 @@ export function configureMatrixSessionData(app) {
   const dataDir = path.join(process.env.MEDIA_PUBLISHER_DIR || resolveMatrixRoot(app), "data", group);
   fs.mkdirSync(dataDir, { recursive: true });
   app.setPath("sessionData", dataDir);
-  const runtimeDir = path.join(dataDir, "runtime");
+  const platform = process.env.MEDIA_PUBLISHER_RUNTIME_PLATFORM;
+  const runtimeDir = platform
+    ? path.join(dataDir, "runtime", resolveBrowserPublishTarget(platform).platform)
+    : path.join(dataDir, "runtime");
   fs.mkdirSync(runtimeDir, { recursive: true });
   app.setPath("userData", runtimeDir);
   return dataDir;
 }
 
-/** 同一账号组独占浏览器配置；进程退出时操作系统自动释放锁。 */
+/** 同一运行目录独占浏览器实例，进程退出时自动释放锁。 */
 export async function acquireMatrixSession(app) {
   const deadline = Date.now() + 60000;
   let reported = false;

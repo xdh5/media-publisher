@@ -267,8 +267,8 @@ async function doUpload(data, transport, queueDone) {
         if (finished || activeWin !== win) return;
         const progress = getPublishProgress(page);
         const idleSeconds = Math.floor((Date.now() - Math.max(lastProgressAt, progress.stageStartedAt)) / 1000);
-        if (idleSeconds >= 10 * 60) {
-          failStalledTask(`${data.pt}页面连续10分钟无进展，卡在「${progress.stage}」，已释放浏览器；发布结果待核对，请先检查作品管理`);
+        if (idleSeconds >= 5 * 60) {
+          failStalledTask(`${data.pt}页面连续5分钟无进展，卡在「${progress.stage}」，已释放浏览器；发布结果待核对，请先检查作品管理`);
           return;
         }
         if (Date.now() - lastProgressLogAt >= 60000) {

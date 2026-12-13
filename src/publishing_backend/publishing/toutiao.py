@@ -62,7 +62,7 @@ def publish_text_publication(target: dict, account: dict, spec, timing: dict) ->
     arguments = [f"publish-toutiao-{kind}", "--phone", account["account_group"], "--file", str(filename)]
     if timing["cli_publish_at"]:
         arguments.extend(["--publish-at", timing["cli_publish_at"]])
-    result = run_browser_publish(arguments)
+    result = run_browser_publish(arguments, runtime_platform=account.get("runtime_platform"))
     if result.get("status") is not True:
         raise PublishError(result.get("message") or f"{spec.label}发布未成功")
     if timing["publish_mode"] == "scheduled" and result.get("officialScheduled") is not True:

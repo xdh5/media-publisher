@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -62,48 +61,19 @@ def _last_json(text: str):
         return None
 
 
-def _latest_log() -> Path | None:
-    log_dir = matrix_root() / "logs"
-    if not log_dir.is_dir():
-        return None
-    files = [item for item in log_dir.glob("*.log") if item.is_file()]
-    return max(files, key=lambda item: item.stat().st_mtime) if files else None
-
-
-def _last_log_json(text: str):
-    chunks = []
-    current = []
-    prefix = re.compile(r"^\[[^\]]+\] \[(?:LOG|INFO|WARN|ERROR|DEBUG)\] ?")
-    for line in str(text or "").splitlines():
-        if prefix.match(line):
-            if current:
-                chunks.append("\n".join(current).strip())
-            current = [prefix.sub("", line)]
-        elif current:
-            current.append(line)
-    if current:
-        chunks.append("\n".join(current).strip())
-    for chunk in reversed(chunks):
-        try:
-            return json.loads(chunk)
-        except json.JSONDecodeError:
-            continue
-    return None
-
-
-def run_browser_publish(arguments: list[str], *, log_path: Path | None = None) -> dict:
+def run_browser_publish(arguments: list[str], *, runtime_platform: str | None = None, log_path: Path | None = None) -> dict:
     with tempfile.TemporaryDirectory(prefix="media-publisher-") as result_directory:
-        return _run_browser_publish(arguments, Path(result_directory) / "result.json", execution_log_path=log_path)
+        return _run_browser_publish(arguments, Path(result_directory) / "result.json", runtime_platform=runtime_platform, execution_log_path=log_path)
 
 
-def _run_browser_publish(arguments: list[str], result_path: Path, *, execution_log_path: Path | None = None) -> dict:
+def _run_browser_publish(arguments: list[str], result_path: Path, *, runtime_platform: str | None = None, execution_log_path: Path | None = None) -> dict:
     prefix, cwd = electron_command()
     env = dict(os.environ)
     env.pop("ELECTRON_RUN_AS_NODE", None)
+    if runtime_platform:
+        env["MEDIA_PUBLISHER_RUNTIME_PLATFORM"] = runtime_platform
     env["MEDIA_PUBLISHER_RESULT_PATH"] = str(result_path)
     env["MEDIA_PUBLISHER_PARENT_PID"] = env.get("MEDIA_PUBLISHER_OWNER_PID") or str(os.getpid())
-    log_path = _latest_log()
-    log_offset = log_path.stat().st_size if log_path else 0
     try:
         process = subprocess.Popen(
             [*prefix, *arguments],
@@ -125,15 +95,6 @@ def _run_browser_publish(arguments: list[str], result_path: Path, *, execution_l
         execution_log_path.write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
     payload = (json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file()
                else _last_json(result.stdout) or _last_json(result.stderr))
-    latest = _latest_log()
-    if payload is None and latest:
-        try:
-            with latest.open("r", encoding="utf-8", errors="replace") as stream:
-                if latest == log_path:
-                    stream.seek(log_offset)
-                payload = _last_log_json(stream.read())
-        except OSError:
-            payload = None
     if result.returncode != 0:
         message = ""
         if isinstance(payload, dict):

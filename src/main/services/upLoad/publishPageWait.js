@@ -1,6 +1,6 @@
 "use strict";
 
-/** 发布等待由通用监控判断是否连续十分钟无进展。 */
+/** 发布等待由通用监控判断页面是否停滞。 */
 export async function pollPageUntil(page, pageFn, args, stepMs = 2000) {
   while (!page.isClosed()) {
     const ok = await page.evaluate(pageFn, args).catch(() => false);

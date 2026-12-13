@@ -151,7 +151,7 @@ def _publish_browser(target: dict, account: dict, spec: PlatformSpec, timing: di
         arguments.append("--draft")
     if spec.code == "wechat_channels" and target["sph_product_id"]:
         arguments.extend(["--sph-product-id", target["sph_product_id"]])
-    payload = run_browser_publish(arguments)
+    payload = run_browser_publish(arguments, runtime_platform=account.get("runtime_platform"))
     status = str(payload.get("resultStatus") or payload.get("status") or "success")
     if payload.get("status") is False or status in {"needs_attention", "failed", "failure"}:
         raise RuntimeError(f"{spec.label}发布未成功：{payload.get('message') or status}")
