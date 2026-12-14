@@ -13,13 +13,15 @@ export async function uploadSphCover(page, filename, share = false) {
     return component && !component.disabled && !component.disableTip && component.width > 0 && component.height > 0;
   }, { timeout: 0, polling: 250 });
   const edit = await page.waitForSelector(`wujie-app.wujie_iframe >>> ${selector}`, { visible: true, timeout: 0 });
-  await edit.evaluate(element => {
+  const openCard = () => edit.evaluate(element => {
     // 卡片点击后阻止事件冒泡，避免平台的外部点击监听立即关闭推荐菜单。
     element.addEventListener("click", event => event.stopPropagation(), { once: true });
     element.click();
   });
+  await openCard();
   let editorReady = false;
-  let directClicked = false;
+  let clickedAt = 0;
+  let attempts = 0;
 
   while (!page.isClosed()) {
     const titles = (await Promise.all(page.frames().map(frame => frame.$$("pierce/.edit-cover-dialog h3")))).flat();
@@ -29,15 +31,32 @@ export async function uploadSphCover(page, filename, share = false) {
       await title.dispose();
     }
     if (editorReady) break;
-    if (!directClicked) {
+    if (clickedAt && Date.now() - clickedAt > 5000) {
+      const state = await page.evaluate(() => {
+        const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
+        const visible = node => node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility !== "hidden";
+        const messages = [...root.querySelectorAll('[role="alert"], .weui-desktop-toast, .weui-desktop-dialog h3')]
+          .filter(visible).map(node => node.innerText);
+        return { messages, menu: [...root.querySelectorAll(".btn-directly-edit")].some(visible) };
+      });
+      console.log("[sph] 等待卡片编辑器", heading, JSON.stringify(state));
+      if (attempts >= 3 || state.messages.length) {
+        throw new Error(`视频号${heading}未打开，尚未提交。${state.messages.join("，")}`);
+      }
+      if (!state.menu) await openCard();
+      clickedAt = 0;
+    }
+    if (!clickedAt) {
       const buttons = (await Promise.all(page.frames().map(frame => frame.$$("pierce/.btn-directly-edit")))).flat();
       for (const button of buttons) {
         const visible = await button.evaluate(node => node.textContent.trim() === "直接编辑" &&
           node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility !== "hidden");
-        if (visible && !directClicked) {
-          setPublishStage(page, `点击视频号${heading}直接编辑`);
+        if (visible && !clickedAt) {
+          // 等菜单展开后再用鼠标点击，避免过渡动画期间点击落空。
+          await page.waitForTimeout(1000);
           await button.click();
-          directClicked = true;
+          clickedAt = Date.now();
+          attempts += 1;
           console.log(`[sph] 已点击${heading}直接编辑`);
         }
         await button.dispose();
@@ -45,7 +64,7 @@ export async function uploadSphCover(page, filename, share = false) {
     }
     await page.waitForTimeout(250);
   }
-  if (!editorReady) throw new Error(`视频号${heading}未进入封面编辑器，直接编辑已点击=${directClicked}，尚未提交`);
+  if (!editorReady) throw new Error(`视频号${heading}未进入封面编辑器，尚未提交`);
   const previousRemote = await page.evaluate(isShare => {
     const video = (document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document).querySelector(".cover-preview-wrap").__vue__.video;
     return isShare ? video.shareCoverUrl : video.coverUrl;

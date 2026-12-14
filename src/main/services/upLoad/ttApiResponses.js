@@ -52,11 +52,6 @@ export async function uploadToutiaoImages(page, label, count, action) {
     if (response.request().method() === "POST" && /upload|image|photo|picture|commit/i.test(url.pathname + actionName)) {
       console.log('[头条上传接口观察]', JSON.stringify({ operation: label, host: url.hostname, requestPath: url.pathname,
         action: actionName, httpStatus: response.status() }));
-      if (!spice && !imageMeta && /json/.test(response.headers()['content-type'] || '')) {
-        const observed = await response.json();
-        console.log('[头条上传响应结构]', JSON.stringify({ operation: label, requestPath: url.pathname,
-          fields: Object.keys(observed), dataFields: Object.keys(observed.data || {}) }));
-      }
     }
     if (response.request().method() !== "POST" || (!spice && !imageMeta)) return false;
     if (!response.ok()) throw new Error(`${label}接口返回HTTP ${response.status()}`);

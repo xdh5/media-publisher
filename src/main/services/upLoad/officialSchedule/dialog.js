@@ -260,6 +260,7 @@ export async function setDialogSchedule(page, platform, publishAt, article = fal
       });
     };
 
+    await page.waitForSelector(".common-timing-picker .day-select", { visible: true, timeout: 30000 });
     await selectValue(".common-timing-picker .day-select", publishAt.monthDay, "日期");
     await selectValue(".common-timing-picker .hour-select", publishAt.hour, "小时");
     await selectValue(
