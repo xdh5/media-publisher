@@ -5,12 +5,19 @@ import path from 'path';
 
 export async function uploadBilibiliVideo(page, filename) {
   const file = path.resolve(filename);
-  setPublishStage(page, '等待B站上传视频按钮');
-  const button = await page.waitForXPath('//*[normalize-space(text())="上传视频"]', { visible: true, timeout: 0 });
-  setPublishStage(page, '点击B站上传视频并选择文件');
-  const chooserReady = page.waitForFileChooser({ timeout: 0 });
-  const [chooser] = await Promise.all([chooserReady, button.click()]);
-  await chooser.accept([file]);
+  setPublishStage(page, '等待B站上传区域和线路检测');
+  await page.waitForSelector('.upload-wrp .bcc-upload', { visible: true, timeout: 0 });
+  // 线路探测期间页面已经显示上传区域，过早选文件可能不会创建上传任务。
+  await page.waitForFunction(start => {
+    const ready = performance.getEntriesByType('resource').some(entry => {
+      const url = new URL(entry.name);
+      return url.hostname.endsWith('.bilivideo.com') && url.pathname === '/OK' && entry.responseStatus === 200;
+    });
+    return ready || Date.now() - start >= 12000;
+  }, { polling: 250, timeout: 0 }, Date.now());
+  setPublishStage(page, '选择B站视频文件');
+  const input = await page.waitForSelector('.upload-wrp .bcc-upload input[type="file"][accept*=".mp4"]');
+  await input.uploadFile(file);
   console.log('[B站选择视频文件]', path.basename(file));
   let started = false;
   let lastState = '';
