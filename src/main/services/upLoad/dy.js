@@ -407,6 +407,7 @@ export default async function (page, data, window, event) {
       ...data,
       status: false,
       needsAttention: submitting,
+      retryable: e.retryable,
       outcome: publication || (submitting ? "unknown" : undefined),
       message: detail.length > 200 ? `${detail.slice(0, 200)}…` : detail,
     });

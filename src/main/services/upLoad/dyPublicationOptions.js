@@ -4,8 +4,8 @@ import { openDyCoverSlot, waitForDyCoverPreview, verifyDyCoverPreviews } from ".
 import fs from "fs";
 import os from "os";
 import crypto from "crypto";
-import { pollPageUntil } from "./publishPageWait.js";
-import { runWithDyResponse, requireDySuccess } from "./dyApiResponses.js";
+import { generateDyChapters } from "./dyChapters.js";
+import { runWithDyResponse } from "./dyApiResponses.js";
 
 async function prepareCover(page, filename, portrait) {
   const source = fs.readFileSync(path.resolve(filename));
@@ -44,56 +44,7 @@ async function clickText(page, text, selector = "button") {
   if (!clicked) throw new Error(`未找到抖音「${text}」可用按钮`);
 }
 
-export async function generateDyChapters(page) {
-  setPublishStage(page, "打开抖音智能章节编辑器");
-  await clickText(page, "为进度条增加章节信息，让视频结构更清晰", "p");
-  await page.waitForFunction(() => [...document.querySelectorAll("button")]
-    .some(node => node.textContent.replace(/\s+/g, "") === "智能生成"), { timeout: 0, polling: 100 });
-  const completed = await runWithDyResponse(page, "智能章节推荐结果", async response => {
-    if (new URL(response.url()).pathname !== "/aweme/v1/chapter/recommend/get") return false;
-    if (!response.ok()) return true;
-    const result = await response.json();
-    return result.status_code !== 0 || (Array.isArray(result.chapter_list) && result.chapter_list.length > 0);
-  }, async () => {
-    const started = await runWithDyResponse(page, "启动智能章节生成", response =>
-      new URL(response.url()).pathname === "/aweme/v1/chapter/recommend/post" && response.request().method() === "POST",
-    () => clickText(page, "智能生成"));
-    requireDySuccess(started, "启动智能章节生成");
-    setPublishStage(page, "等待抖音智能章节推荐接口返回");
-  });
-  const body = requireDySuccess(completed, "智能章节推荐结果");
-  console.log(`[dy] 推荐接口已返回${body.chapter_list.length}章，等待页面允许保存`);
-  setPublishStage(page, "将抖音智能章节推荐结果填入编辑器");
-  // 接口结果写入推荐缓存后，编辑器可能仍保留空列表；再次触发智能生成应用已有结果。
-  await page.waitForTimeout(4000);
-  const ready = await page.evaluate(() => [...document.querySelectorAll("button")].some(node =>
-    node.textContent.trim() === "保存" && !node.disabled && node.getBoundingClientRect().width > 0));
-  if (!ready) {
-    await clickText(page, "智能生成");
-    console.log("[dy] 已再次触发智能生成，等待推荐章节填入编辑器");
-  }
-  await pollPageUntil(page, () => {
-    const dialog = [...document.querySelectorAll('[role="dialog"]')].find(node =>
-      node.getBoundingClientRect().width > 0 && node.textContent.includes("章节要点"));
-    return !!dialog && /章节数[：:]?\s*[1-9]\d*/.test(dialog.innerText) &&
-      [...dialog.querySelectorAll("button")].some(node => node.textContent.trim() === "保存" && !node.disabled);
-  }, undefined, 250);
-  console.log("[抖音章节编辑器就绪]", JSON.stringify(await page.evaluate(() => ({
-    chapterCount: Number(document.body.innerText.match(/章节数[：:]?\s*(\d+)/)?.[1] || 0),
-    saveEnabled: [...document.querySelectorAll("button")].some(node => node.textContent.trim() === "保存" &&
-      !node.disabled && node.getBoundingClientRect().width > 0),
-  }))));
-  await clickText(page, "保存");
-  setPublishStage(page, "保存抖音智能章节并等待编辑器关闭");
-  console.log("[dy] 已点击章节保存，等待编辑器关闭");
-  await page.waitForFunction(() => ![...document.querySelectorAll("button")].some(node =>
-    node.textContent.replace(/\s+/g, "") === "智能生成" && node.getBoundingClientRect().width > 0), { timeout: 0, polling: 100 });
-  console.log(`[dy] 智能章节已生成并保存：${body.chapter_list.length}章`);
-  return { count: body.chapter_list.length, requestPath: "/aweme/v1/chapter/recommend/get", statusCode: body.status_code };
-
-}
-
-export { clickText };
+export { clickText, generateDyChapters };
 
 async function uploadCoverImage(page, editor, filename) {
   await editor.evaluate(modal => {
@@ -180,6 +131,14 @@ export async function uploadDyCovers(page, landscape, portrait) {
 
 export async function configureDyPublication(page, data) {
   const options = data.publishOptions || {};
-  if (options.dyAiChapters) data.dyChapters = await generateDyChapters(page);
+  if (options.dyAiChapters) {
+    try {
+      data.dyChapters = await generateDyChapters(page);
+    } catch (error) {
+      // 章节在当前页面内处理重试，失败后禁止从头上传视频。
+      error.retryable = false;
+      throw error;
+    }
+  }
   if (options.coverPath || options.portraitCoverPath) data.dyCovers = await uploadDyCovers(page, options.coverPath, options.portraitCoverPath);
 }
