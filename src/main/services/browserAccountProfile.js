@@ -36,9 +36,9 @@ function interpretProfile(data, platform, httpStatus) {
     valid = data.err_no === 0 && data.data?.guest === false && Boolean(displayName);
     loginRequired = data.data?.guest === true;
   } else if (platform === "视频号") {
-    platformAccountId = data.data?.finderUser?.username;
+    platformAccountId = data.data?.finderUser?.finderUsername;
     displayName = data.data?.finderUser?.nickname || "";
-    valid = data.errCode === 0 && Boolean(platformAccountId || displayName);
+    valid = data.errCode === 0 && Boolean(platformAccountId);
   }
   loginRequired ||= /未登录|未登陆|登录.*(失效|过期)|登陆.*(失效|过期)|not.?login|login.?expired/i.test(message);
   return { ok: valid, loginRequired: valid ? false : loginRequired, httpStatus, businessCode,

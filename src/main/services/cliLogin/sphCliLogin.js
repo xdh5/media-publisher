@@ -21,12 +21,11 @@ import {
 } from "./terminalQrQrcodeTerminal.js";
 import {
   hasSphSession,
-  getSphSessionId,
   normalizeSphPartition,
 } from "./sphSessionUtil.js";
 import { applyAccountProxyForTask } from "../proxyConfig.js";
 import { probeRealPublishSession } from "../publishSessionProbe.js";
-import { prepareBrowserAccountProfile } from "../browserAccountProfile.js";
+import { prepareBrowserAccountProfile, readBrowserAccountProfile } from "../browserAccountProfile.js";
 import {
   CLI_LOGIN_QR_REFRESH_MS,
 } from "./cliLoginQrRefresh.js";
@@ -151,7 +150,7 @@ async function paintSphLoginQr(page, opts) {
 }
 
 /**
- * CLI：打开视频号创作者首页，轮询 sessionid Cookie
+ * CLI：打开视频号创作者首页，核对登录页与发布页身份
  * @param {{ partition: string, show: boolean, terminalQr: boolean, timeoutMs: number, saveQrPngPath?: string | null }} opts
  * @returns {Promise<number>} 退出码
  */
@@ -275,16 +274,16 @@ export async function runSphCliLogin({
         return;
       }
 
-      // 窗口配置与 GUI open-account-login-window 完全一致
-      // 唯一区别：非 --show 时 opacity=0，窗口不可见但 Chromium 正常渲染
       win = new BrowserWindow({
         width: 1200,
         height: 800,
-        opacity: visibleWin ? 1 : 0,
+        show: visibleWin,
+        skipTaskbar: !visibleWin,
         title: `视频号登录 ${part}`,
         autoHideMenuBar: true,
         webPreferences: {
           partition: part,
+          backgroundThrottling: false,
           nodeIntegration: false,
           contextIsolation: true,
           webviewTag: false,
@@ -326,7 +325,7 @@ export async function runSphCliLogin({
         }
       }
 
-      // UA 设置完毕后再导航
+      prepareBrowserAccountProfile(piePage, "视频号");
       try {
         await piePage
           .goto(cfg.index, { waitUntil: "domcontentloaded", timeout: 30000 })
@@ -358,7 +357,7 @@ export async function runSphCliLogin({
           console.log("二维码将写入 PNG:", saveQrPngPath);
         }
         qrTimer = setInterval(() => {
-          if (settled || !piePage) return;
+          if (settled || verifying || !piePage) return;
           // 二维码过期后页面通常只显示“刷新二维码/点击刷新”，先点击再截取新图。
           piePage
             .evaluate(() => {
@@ -372,7 +371,7 @@ export async function runSphCliLogin({
         }, CLI_LOGIN_QR_REFRESH_MS);
         // 二维码元素出现后立即保存，尚未加载时继续等待元素。
         const captureFirstQr = async () => {
-          if (settled || !piePage) return;
+          if (settled || verifying || !piePage) return;
           const ready = await paintSphLoginQr(piePage, paintOpts).catch(() => false);
           if (!ready && !settled) firstQrTimer = setTimeout(captureFirstQr, 250);
         };
@@ -381,43 +380,36 @@ export async function runSphCliLogin({
         console.log("请在浏览器窗口中完成视频号登录。partition:", part);
       }
 
-      // 新凭证出现后，还必须通过真实发布页验证，才报告登录成功。
-      pollTimer = setInterval(() => {
+      // 等扫码窗口自身确认身份，避免旧凭证触发跳转，打断微信确认。
+      pollTimer = setInterval(async () => {
         if (verifying || settled) return;
-        getSphSessionId(part)
-          .then(async (newId) => {
-            if (!newId || settled) return;
-            {
-              verifying = true;
-              try {
-                prepareBrowserAccountProfile(piePage, "视频号");
-                await piePage.goto(cfg.upload, { waitUntil: "domcontentloaded", timeout: 30000 });
-                const profile = await probeRealPublishSession(piePage, "视频号");
-                if (!profile.ok) {
-                  throw new Error(profile.reason);
-                }
-                await finish(0, {
-                  clearTerminal: true,
-                  log: `视频号登录成功，身份接口和发布页均验证通过，当前昵称：${profile.displayName}。`,
-                });
-              } catch (error) {
-                console.error("视频号真实发布页验证未通过:", error.message);
-              } finally {
-                verifying = false;
-              }
-            }
-          })
-          .catch((e) => {
-            console.error("轮询 Cookie 失败:", e.message);
+        const login = await readBrowserAccountProfile(piePage, "视频号", 0);
+        if (settled || !login.ok) return;
+        verifying = true;
+        try {
+          prepareBrowserAccountProfile(piePage, "视频号");
+          await piePage.goto(cfg.upload, { waitUntil: "domcontentloaded", timeout: 30000 });
+          const profile = await probeRealPublishSession(piePage, "视频号");
+          if (!profile.ok) throw new Error(profile.reason);
+          if (profile.platformAccountId !== login.platformAccountId) {
+            throw new Error("扫码窗口与发布页的视频号身份不一致，请核对账号");
+          }
+          await finish(0, {
+            clearTerminal: true,
+            log: `视频号登录成功，身份接口和发布页均验证通过，当前昵称：${profile.displayName}。`,
           });
-      }, 2000);
+        } catch (error) {
+          console.error("视频号真实发布页验证未通过:", error.message);
+          await finish(3);
+        }
+      }, 1000);
 
       deadlineTimer = setTimeout(() => {
         if (!settled) {
           console.error(
             `登录等待超时（${Math.round(
               timeoutMs / 1000
-            )}s），仍未检测到 sessionid。`
+            )}s），未完成视频号身份和发布页验证。`
           );
           finish(3, {});
         }
