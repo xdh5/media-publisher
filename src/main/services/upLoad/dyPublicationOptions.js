@@ -1,5 +1,6 @@
 import { setPublishStage } from "../publishStage.js";
 import path from "path";
+import { openDyCoverSlot, waitForDyCoverPreview, verifyDyCoverPreviews } from "./dyCoverSlot.js";
 import fs from "fs";
 import os from "os";
 import crypto from "crypto";
@@ -94,13 +95,24 @@ export async function generateDyChapters(page) {
 
 export { clickText };
 
-async function uploadCoverImage(page, filename) {
-  const input = await page.waitForSelector('.dy-creator-content-modal .semi-upload:has(.semi-upload-drag-area-main-text) input.semi-upload-hidden-input', { timeout: 0 });
+async function uploadCoverImage(page, editor, filename) {
+  await editor.evaluate(modal => {
+    const panel = [...modal.querySelectorAll("button,span,div")].find(node =>
+      node.getBoundingClientRect().width > 0 && /^上传封面$/.test(node.innerText.replace(/\s|[+＋]/g, "")));
+    if (!panel) throw new Error("当前抖音封面弹窗缺少上传封面入口");
+    panel.click();
+  });
+  const input = await page.waitForFunction(modal => {
+    const zones = [...modal.querySelectorAll(".semi-upload")].filter(zone =>
+      zone.querySelector(".semi-upload-drag-area-main-text")?.getBoundingClientRect().width > 0);
+    if (zones.length !== 1) return false;
+    return zones[0].querySelector("input.semi-upload-hidden-input[type=file]");
+  }, { timeout: 10000 }, editor);
   const receipt = await runWithDyResponse(page, "封面图片上传确认", response => {
     const url = new URL(response.url());
     return ["imagex.bytedanceapi.com", "open.bytedanceapi.com"].includes(url.hostname) &&
       url.searchParams.get("Action") === "CommitImageUpload" && response.request().method() === "POST";
-  }, () => input.uploadFile(path.resolve(filename)));
+  }, () => input.asElement().uploadFile(path.resolve(filename)));
   const error = receipt.body.ResponseMetadata.Error;
   if (error) throw new Error(`封面图片上传失败：${error.Code}，${error.Message}`);
   const uploaded = receipt.body.Result.Results;
@@ -112,66 +124,62 @@ async function uploadCoverImage(page, filename) {
     images: uploaded.map(item => ({ uri: item.Uri, statusCode: item.UriStatus })) };
 }
 
+async function saveDyCover(page, editor) {
+  // 上传接口先返回，等待编辑器应用图片后再点当前弹窗的完成按钮。
+  await page.waitForTimeout(4000);
+  await page.waitForFunction(modal => {
+    const done = [...modal.querySelectorAll("button")].find(button =>
+      button.innerText.trim() === "完成" && button.getBoundingClientRect().width > 0 &&
+      !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
+      !button.classList.contains("semi-button-disabled"));
+    if (!done) return false;
+    done.click();
+    return true;
+  }, { polling: 250, timeout: 20000 }, editor);
+  await page.waitForFunction(modal => !modal.isConnected || !modal.getBoundingClientRect().width,
+    { timeout: 15000 }, editor);
+  await editor.dispose();
+  await page.waitForTimeout(1500);
+  await page.waitForFunction(() => {
+    const guide = [...document.querySelectorAll("button,[role=button],span")].find(node =>
+      node.innerText.trim() === "暂不设置" && node.getBoundingClientRect().width > 0);
+    if (!guide) return true;
+    guide.click();
+    return false;
+  }, { polling: 500, timeout: 10000 });
+}
+
 export async function uploadDyCovers(page, landscape, portrait) {
-  setPublishStage(page, "准备抖音横竖封面文件");
-  const landscapeFile = await prepareCover(page, landscape, false);
-  const portraitFile = portrait ? await prepareCover(page, portrait, true) : null;
-  const files = [landscapeFile, portraitFile].filter(Boolean);
+  const covers = [
+    { source: portrait, orientation: "portrait", ratio: "3:4", label: "竖" },
+    { source: landscape, orientation: "landscape", ratio: "4:3", label: "横" },
+  ];
   const receipts = [];
-  for (let index = 0; index < files.length; index++) {
-    setPublishStage(page, index === 0 ? "上传并保存抖音横版封面" : "上传并保存抖音竖版封面");
-    const ratio = index === 0 ? "4:3" : "3:4";
-    await page.evaluate(expected => {
-      const normalize = value => String(value || "").replace(/\s+/g, "").replace(/：/g, ":");
-      const other = expected === "4:3" ? "3:4" : "4:3";
-      const labels = [...document.querySelectorAll('[class*="coverControl-"], [class*="coverControl-"] *')]
-        .filter(node => normalize(node.textContent).includes(expected) && !normalize(node.textContent).includes(other) && node.getBoundingClientRect().width > 0)
-        .sort((left, right) => left.textContent.length - right.textContent.length);
-      for (const label of labels) {
-        let card = label;
-        while (card && !normalize(card.textContent).includes(other)) {
-          const trigger = card.querySelector('[class^="cover-"]:not([class^="cover-tip-"])');
-          if (trigger && trigger.getBoundingClientRect().width > 0) {
-            trigger.click();
-            return;
-          }
-          card = card.parentElement;
-        }
-      }
-      throw new Error(`未找到抖音 ${expected} 封面入口`);
-    }, ratio);
-    await page.waitForSelector(".dy-creator-content-modal", { visible: true, timeout: 0 });
-    await page.evaluate(vertical => {
-      const editor = document.querySelector(".dy-creator-content-modal");
-      const label = vertical ? "设置竖封面" : "设置横封面";
-      const tab = [...editor.querySelectorAll("button,span,div")].find(node =>
-        node.textContent.trim() === label && node.getBoundingClientRect().width > 0);
-      if (tab) tab.click();
-    }, index !== 0);
-    await page.waitForTimeout(800);
-    console.log("[抖音封面文件]", JSON.stringify({ ratio, file: files[index] }));
-    setPublishStage(page, index === 0 ? "上传抖音横版封面图片" : "上传抖音竖版封面图片");
-    const receipt = await uploadCoverImage(page, files[index]);
-    receipts.push({ orientation: index === 0 ? "landscape" : "portrait", ...receipt });
-    setPublishStage(page, index === 0 ? "保存抖音横版封面并等待编辑器关闭" : "保存抖音竖版封面并等待编辑器关闭");
-    await page.waitForFunction(() => [...document.querySelectorAll('.dy-creator-content-modal button')]
-      .some(button => button.textContent.trim() === "完成" && !button.disabled &&
-        button.getAttribute("aria-disabled") !== "true" && !button.classList.contains("semi-button-disabled") &&
-        button.getBoundingClientRect().width > 0), { timeout: 0, polling: 250 });
-    await clickText(page, "完成");
-    await pollPageUntil(page, () => {
-      const buttons = [...document.querySelectorAll("button")];
-      const guide = [...document.querySelectorAll("button, [role='button'], span")].find(node => node.textContent.trim() === "暂不设置" && node.getBoundingClientRect().width > 0);
-      if (guide) guide.click();
-      return !buttons.some(node => node.textContent.trim() === "完成" && node.getBoundingClientRect().width > 0);
-    }, undefined, 250);
+  const previews = new Map();
+  let portraitCenter = null;
+  for (const { source, orientation, ratio, label } of covers) {
+    if (!source) continue;
+    setPublishStage(page, `定位抖音${label}封面并核对${ratio}预览区`);
+    const file = await prepareCover(page, source, orientation === "portrait");
+    const { slot, editor } = await openDyCoverSlot(page, ratio, portraitCenter);
+    if (orientation === "portrait") portraitCenter = { x: slot.x, y: slot.y };
+    console.log("[抖音封面文件]", JSON.stringify({ ratio, file, x: slot.x, y: slot.y }));
+    setPublishStage(page, `上传抖音${label}封面图片`);
+    const receipt = await uploadCoverImage(page, editor, file);
+    setPublishStage(page, `保存并校验抖音${label}封面`);
+    await saveDyCover(page, editor);
+    const src = await waitForDyCoverPreview(page, ratio, slot.src);
+    previews.set(ratio, src);
+    receipts.push({ orientation, ...receipt });
   }
-  console.log("[dy] 自定义封面已上传并保存");
+  setPublishStage(page, "等待抖音封面同步并复核预览");
+  await verifyDyCoverPreviews(page, previews);
+  console.log("[抖音封面] 已核对保存后的封面预览", [...previews.keys()]);
   return receipts;
 }
 
 export async function configureDyPublication(page, data) {
   const options = data.publishOptions || {};
   if (options.dyAiChapters) data.dyChapters = await generateDyChapters(page);
-  if (options.coverPath) data.dyCovers = await uploadDyCovers(page, options.coverPath, options.portraitCoverPath);
+  if (options.coverPath || options.portraitCoverPath) data.dyCovers = await uploadDyCovers(page, options.coverPath, options.portraitCoverPath);
 }
