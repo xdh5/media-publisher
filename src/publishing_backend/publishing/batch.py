@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
+from pathlib import Path
+
 from .accounts import resolve_group_accounts
 from .platforms import PlatformSpec, PublishError, resolve_platform
 from .runner import run_browser_publish
@@ -98,15 +102,9 @@ def _check_target(target: dict, spec: PlatformSpec) -> None:
         if length < 6 or length > 16:
             raise PublishError(f"视频号短标题须为 6～16 字，当前 {length} 字：{target['title']}")
 
-def _publish_browser(target: dict, account: dict, spec: PlatformSpec, timing: dict) -> dict:
-    if spec.code == "bilibili" and target["ai_chapters"]:
-        raise PublishError("B站不支持智能章节")
-    if target["draft"] and timing["publish_mode"] == "scheduled":
-        raise PublishError(f"{spec.label}预约发布不能同时保存草稿")
-    if spec.code in {"toutiao_article", "toutiao_micro"}:
-        return publish_text_publication(target, account, spec, timing)
+def _build_browser_video_args(target: dict, account: dict, spec: PlatformSpec, timing: dict) -> list[str]:
     arguments = [
-        "publish", "-p", spec.cli,
+        "-p", spec.cli,
         "-f", target["file"],
         "--title", target["title"],
         "--description", target["description"],
@@ -151,13 +149,39 @@ def _publish_browser(target: dict, account: dict, spec: PlatformSpec, timing: di
         arguments.append("--draft")
     if spec.code == "wechat_channels" and target["sph_product_id"]:
         arguments.extend(["--sph-product-id", target["sph_product_id"]])
-    payload = run_browser_publish(arguments, runtime_platform=account.get("runtime_platform"))
+    return arguments
+
+def _validate_browser_payload(payload: dict, spec: PlatformSpec, timing: dict) -> dict:
     status = str(payload.get("resultStatus") or payload.get("status") or "success")
     if payload.get("status") is False or status in {"needs_attention", "failed", "failure"}:
         raise RuntimeError(f"{spec.label}发布未成功：{payload.get('message') or status}")
     if timing["publish_mode"] == "scheduled" and spec.schedule == "browser_official" and payload.get("officialScheduled") is not True:
         raise RuntimeError(f"{spec.label}未确认平台官方预约成功，不能把应用内定时记为成功")
     return payload
+
+def _publish_browser(target: dict, account: dict, spec: PlatformSpec, timing: dict) -> dict:
+    if spec.code == "bilibili" and target["ai_chapters"]:
+        raise PublishError("B站不支持智能章节")
+    if target["draft"] and timing["publish_mode"] == "scheduled":
+        raise PublishError(f"{spec.label}预约发布不能同时保存草稿")
+    if spec.code in {"toutiao_article", "toutiao_micro"}:
+        return publish_text_publication(target, account, spec, timing)
+    arguments = ["publish", *_build_browser_video_args(target, account, spec, timing)]
+    payload = run_browser_publish(arguments, runtime_platform=account.get("runtime_platform"))
+    return _validate_browser_payload(payload, spec, timing)
+
+def _publish_browser_session_batch(entries: list[tuple[dict, dict, PlatformSpec, dict]]) -> list[dict]:
+    """同一账号同一平台的多条视频在单个 Electron 进程内复用同一个浏览器窗口连续发布。"""
+    items_args = [_build_browser_video_args(t, a, s, tm) for t, a, s, tm in entries]
+    runtime_platform = entries[0][1].get("runtime_platform")
+    with tempfile.TemporaryDirectory(prefix="media-publisher-batch-") as tmp_dir:
+        manifest_path = Path(tmp_dir) / "manifest.json"
+        manifest_path.write_text(json.dumps({"items": items_args}, ensure_ascii=False), encoding="utf-8")
+        response = run_browser_publish(["publish-batch", "--manifest", str(manifest_path)], runtime_platform=runtime_platform)
+    raw_results = response.get("results") if isinstance(response, dict) else None
+    if not isinstance(raw_results, list) or len(raw_results) != len(entries):
+        raise RuntimeError(f"批量发布返回结果数量异常：{response}")
+    return raw_results
 
 def publish_batch(request: dict, progress=None, *, account_routes: dict | None = None) -> dict:
     """发布 targets，或把 items 发到全部 platforms。单条失败不会中断其余目标。"""
@@ -195,7 +219,11 @@ def publish_batch(request: dict, progress=None, *, account_routes: dict | None =
     published = []
     failed = []
     total = len(targets)
-    for index, target in enumerate(targets, start=1):
+
+    # 同一账号同一平台的多条浏览器视频合并为一次 Electron 进程复用浏览器连续发布。
+    resolved_rows = []
+    browser_groups: dict[tuple[str, str], list[int]] = {}
+    for index, target in enumerate(targets):
         spec = resolve_platform(target["platform"])
         timing = timings[spec.code]
         if target["draft"] and timing["publish_mode"] == "scheduled":
@@ -205,17 +233,82 @@ def publish_batch(request: dict, progress=None, *, account_routes: dict | None =
                 "client_ref": target["client_ref"],
                 "error": f"{spec.label}预约发布不能同时保存草稿",
             })
+            resolved_rows.append(None)
             continue
+        account = accounts.get(target["account_key"] or spec.code)
+        if not account:
+            failed.append({"platform": spec.code, "title": target["title"], "client_ref": target["client_ref"],
+                           "error": f"请为 {spec.label} 指定唯一的 account_key"})
+            resolved_rows.append(None)
+            continue
+        if account.get("platform") and account["platform"] != spec.code:
+            failed.append({"platform": spec.code, "title": target["title"], "client_ref": target["client_ref"],
+                           "error": f"账号 {target['account_key']} 不属于 {spec.label}"})
+            resolved_rows.append(None)
+            continue
+        if account.get("error"):
+            failed.append({"platform": spec.code, "title": target["title"], "client_ref": target["client_ref"],
+                           "error": str(account["error"])})
+            resolved_rows.append(None)
+            continue
+        row = (target, account, spec, timing)
+        resolved_rows.append(row)
+        if spec.connector != "official" and spec.code not in {"toutiao_article", "toutiao_micro"}:
+            if not (spec.code == "bilibili" and target["ai_chapters"]):
+                group_key = (spec.code, account["account_group"])
+                browser_groups.setdefault(group_key, []).append(index)
+
+    handled_indices: set[int] = set()
+    for index, row in enumerate(resolved_rows):
+        if row is None or index in handled_indices:
+            continue
+        target, account, spec, timing = row
+        group_key = (spec.code, account["account_group"])
+        group_indices = browser_groups.get(group_key, [])
+        if len(group_indices) > 1 and index == group_indices[0]:
+            handled_indices.update(group_indices)
+            group_entries = [resolved_rows[i] for i in group_indices]
+            if progress:
+                progress(f"正在复用浏览器连续发布 {len(group_entries)} 条：{spec.code}（{account['account_group']}）")
+            try:
+                batch_payloads = _publish_browser_session_batch(group_entries)
+            except Exception as exc:
+                for g_target, _, g_spec, _ in group_entries:
+                    failed.append({
+                        "platform": g_spec.code,
+                        "title": g_target["title"],
+                        "client_ref": g_target["client_ref"],
+                        "error": str(exc),
+                    })
+                continue
+            for (g_target, g_account, g_spec, g_timing), payload in zip(group_entries, batch_payloads):
+                try:
+                    result = _validate_browser_payload(payload, g_spec, g_timing)
+                except Exception as exc:
+                    failed.append({
+                        "platform": g_spec.code,
+                        "title": g_target["title"],
+                        "client_ref": g_target["client_ref"],
+                        "error": str(exc),
+                    })
+                    continue
+                published.append({
+                    "platform": g_spec.code,
+                    "title": g_target["title"],
+                    "client_ref": g_target["client_ref"],
+                    "account_id": g_account["account_id"],
+                    "platform_account_id": g_account["platform_account_id"],
+                    "account_key": g_account.get("account_key", ""),
+                    "publish_mode": g_timing["publish_mode"],
+                    "publish_at": g_timing["publish_at"],
+                    "result": result,
+                })
+            continue
+
+        handled_indices.add(index)
         if progress:
-            progress(f"正在发布 {index}/{total}：{spec.code} - {target['title']}")
+            progress(f"正在发布 {index + 1}/{total}：{spec.code} - {target['title']}")
         try:
-            account = accounts.get(target["account_key"] or spec.code)
-            if not account:
-                raise PublishError(f"请为 {spec.label} 指定唯一的 account_key")
-            if account.get("platform") and account["platform"] != spec.code:
-                raise PublishError(f"账号 {target['account_key']} 不属于 {spec.label}")
-            if account.get("error"):
-                raise PublishError(str(account["error"]))
             if spec.connector == "official":
                 result = publish_official_video(target, account, timing["cli_publish_at"])
             else:

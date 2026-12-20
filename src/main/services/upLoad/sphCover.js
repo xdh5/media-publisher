@@ -7,11 +7,25 @@ export async function uploadSphCover(page, filename, share = false) {
   const heading = share ? "编辑分享卡片" : "编辑个人主页卡片";
   setPublishStage(page, `打开视频号${heading}封面编辑器`);
   console.log(`[sph] 正在打开${heading}`);
+  const uploadError = await page.evaluate(() => {
+    const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
+    const matched = String(root.textContent || "").replace(/\s+/g, " ").match(/网络出错[^。]*。?|请重新上传[^。]*。?|上传失败[^。]*。?/);
+    return matched ? matched[0].trim() : "";
+  });
+  if (uploadError) throw new Error(`视频号视频上传异常（${uploadError}），无法设置封面，停止发表`);
   await page.waitForFunction(() => {
     const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
+    const text = String(root.textContent || "").replace(/\s+/g, " ");
+    if (/网络出错|请重新上传|上传失败/.test(text)) return true;
     const component = root.querySelector(".cover-preview-wrap")?.__vue__;
     return component && !component.disabled && !component.disableTip && component.width > 0 && component.height > 0;
   }, { timeout: 0, polling: 250 });
+  const uploadErrorAfterWait = await page.evaluate(() => {
+    const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
+    const matched = String(root.textContent || "").replace(/\s+/g, " ").match(/网络出错[^。]*。?|请重新上传[^。]*。?|上传失败[^。]*。?/);
+    return matched ? matched[0].trim() : "";
+  });
+  if (uploadErrorAfterWait) throw new Error(`视频号视频上传异常（${uploadErrorAfterWait}），无法设置封面，停止发表`);
   const edit = await page.waitForSelector(`wujie-app.wujie_iframe >>> ${selector}`, { visible: true, timeout: 0 });
   const openCard = () => edit.evaluate(element => {
     // 卡片点击后阻止事件冒泡，避免平台的外部点击监听立即关闭推荐菜单。

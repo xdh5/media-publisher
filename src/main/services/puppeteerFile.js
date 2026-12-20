@@ -85,7 +85,7 @@ async function doUpload(data, transport, queueDone) {
       clearTimeout(actionCheckTimer);
       actionCheckTimer = null;
     }
-    if (data.reuseSessionKey && !data.reuseSessionFinal) {
+    if (data.reuseSessionKey && !data.reuseSessionFinal && activeWin && !activeWin.isDestroyed() && activeBrowser) {
       reusablePublishSessions.set(data.reuseSessionKey, {
         browser: activeBrowser,
         win: activeWin,
@@ -310,27 +310,30 @@ async function doUpload(data, transport, queueDone) {
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
       // 站点在上传中常注册 beforeunload；用户主动关窗时二次确认，程序自动关窗见 skipCloseConfirmation。
-      win.webContents.on("will-prevent-unload", (event) => {
-        if (win._mmAllowCloseWithoutConfirm) {
-          win._mmAllowCloseWithoutConfirm = false;
-          event.preventDefault();
-          return;
-        }
-        if (win.isDestroyed()) return;
-        const choice = dialog.showMessageBoxSync(win, {
-          type: "warning",
-          title: "关闭发布窗口",
-          message:
-            "当前页面可能正在上传或已暂停，关闭将放弃未完成的操作。\n\n确定要关闭吗？",
-          buttons: ["仍要关闭", "取消"],
-          defaultId: 1,
-          cancelId: 1,
-          noLink: true,
+      if (!win._mmUnloadHandlerBound) {
+        win._mmUnloadHandlerBound = true;
+        win.webContents.on("will-prevent-unload", (event) => {
+          if (win._mmAllowCloseWithoutConfirm) {
+            win._mmAllowCloseWithoutConfirm = false;
+            event.preventDefault();
+            return;
+          }
+          if (win.isDestroyed()) return;
+          const choice = dialog.showMessageBoxSync(win, {
+            type: "warning",
+            title: "关闭发布窗口",
+            message:
+              "当前页面可能正在上传或已暂停，关闭将放弃未完成的操作。\n\n确定要关闭吗？",
+            buttons: ["仍要关闭", "取消"],
+            defaultId: 1,
+            cancelId: 1,
+            noLink: true,
+          });
+          if (choice === 0) {
+            event.preventDefault();
+          }
         });
-        if (choice === 0) {
-          event.preventDefault();
-        }
-      });
+      }
 
       // 统一 UA：所有平台都强制设置 data.useragent。
       // 这一步很关键：账号管理里 <webview> 是用 ptConfig[pt].useragent（Chrome/138 桌面 UA）扫码登的，
@@ -359,6 +362,7 @@ async function doUpload(data, transport, queueDone) {
       }
 
       setPublishStage(page, "打开平台发布页");
+      skipCloseConfirmation(win);
       prepareBrowserAccountProfile(page, data.pt);
       if (data.pt.indexOf("视频") !== -1) {
         await page.goto(data.url, {

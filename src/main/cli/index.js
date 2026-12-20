@@ -1,5 +1,7 @@
 "use strict";
 
+import fs from "fs";
+import path from "path";
 import { getCliSubArgv, isCliMode } from "./detectArgv";
 import { parsePublishArgs, publishHelpText } from "./parsePublishArgs";
 import { parseLoginArgs, loginHelpText } from "./parseLoginArgs";
@@ -183,6 +185,77 @@ export async function runCliMain(argv = process.argv) {
       console.error(result.message);
     }
     return result.exitCode;
+  }
+
+  if (cmd === "publish-batch") {
+    const args = sub.slice(1);
+    const manifestIdx = args.indexOf("--manifest");
+    const manifestPath = manifestIdx >= 0 ? args[manifestIdx + 1] : "";
+    if (!manifestPath || !fs.existsSync(manifestPath)) {
+      console.error("用法：cli publish-batch --manifest <清单.json>");
+      return 2;
+    }
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.resolve(manifestPath), "utf8"));
+    } catch (e) {
+      console.error("读取批量清单失败:", e && e.message ? e.message : e);
+      return 2;
+    }
+    const rawItems = Array.isArray(manifest && manifest.items) ? manifest.items : [];
+    if (rawItems.length === 0) {
+      writeCliJson({ status: true, results: [] });
+      return 0;
+    }
+    const parsedItems = rawItems.map((itemArgs) => parsePublishArgs(Array.isArray(itemArgs) ? itemArgs : []));
+    const sessionKeys = parsedItems.map((p) =>
+      p.ok ? `${p.value.platform}:${p.value.phone || p.value.partition || "default"}` : ""
+    );
+    const results = [];
+    for (let i = 0; i < parsedItems.length; i += 1) {
+      const parsed = parsedItems[i];
+      if (!parsed.ok) {
+        results.push({ index: i, status: false, resultStatus: "failed", exitCode: 2, message: parsed.error });
+        continue;
+      }
+      const v = parsed.value;
+      const key = sessionKeys[i];
+      v.reuseSessionKey = key;
+      v.reuseSessionFinal = !sessionKeys.slice(i + 1).includes(key);
+      const result = await runSingleFilePublish(v);
+      const payload = result.scheduled
+        ? {
+            status: true,
+            scheduled: true,
+            officialScheduled: result.officialScheduled === true,
+            id: result.id,
+            publishAt: result.publishAt,
+            message: result.message,
+            ...result.outcome,
+          }
+        : result.exitCode === 0
+          ? {
+              channel: "puppeteerFile-done",
+              status: true,
+              resultStatus: result.status,
+              publishMode: result.publishMode,
+              message: result.message,
+              ...result.outcome,
+            }
+          : {
+              channel: "puppeteerFile-done",
+              status: false,
+              resultStatus: result.status || "failed",
+              publishMode: result.publishMode,
+              needsAttention: result.exitCode === 4 || result.needsAttention === true,
+              loginRequired: result.loginRequired === true,
+              message: result.message || "发布失败",
+              ...(typeof result.outcome === "object" && result.outcome ? result.outcome : {}),
+            };
+      results.push({ index: i, exitCode: result.exitCode, ...payload });
+    }
+    writeCliJson({ status: true, results });
+    return 0;
   }
 
   if (cmd === "accounts") {

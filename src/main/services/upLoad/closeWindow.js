@@ -19,6 +19,7 @@ export function skipCloseConfirmation(window) {
  */
 export default function maybeClosePublishWindow(data, window) {
   if (data.closeWindowAfterPublish === false) return;
+  if (data.reuseSessionKey && !data.reuseSessionFinal) return;
   try {
     if (
       window &&

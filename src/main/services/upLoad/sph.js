@@ -295,6 +295,10 @@ async function waitSphUploadProcessing(page) {
       const app = document.querySelector("wujie-app.wujie_iframe");
       const root = app?.shadowRoot || document;
       const pageText = String(root.textContent || "").replace(/\s+/g, " ");
+      const uploadErrorMatch = pageText.match(/网络出错[^。]*。?|请重新上传[^。]*。?|上传失败[^。]*。?/);
+      if (uploadErrorMatch) {
+        return { error: uploadErrorMatch[0].trim(), done: false, progress: "上传失败" };
+      }
       // 「删除」标签从上传开始就会出现，不能作为完成标志。平台在未完成时会明确
       // 显示“文件上传中，请等待完成后再编辑”，此时发表按钮虽无 disabled 属性，
       // 实际仍是灰色且点击无效。
@@ -323,6 +327,9 @@ async function waitSphUploadProcessing(page) {
         progress: percentage === null ? "平台处理中" : `${percentage}%`,
       };
     });
+    if (state.error) {
+      throw new Error(`视频号视频上传出错：${state.error}`);
+    }
     if (state.done) {
       await page.waitForTimeout(2000);
       return;
