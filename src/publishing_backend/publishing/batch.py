@@ -137,7 +137,11 @@ def _build_browser_video_args(target: dict, account: dict, spec: PlatformSpec, t
             arguments.extend(["--cover", target["thumbnail_path"]])
         if target["portrait_thumbnail_path"]:
             arguments.extend(["--portrait-cover", target["portrait_thumbnail_path"]])
-    if spec.code in {"kuaishou", "toutiao"} and target["thumbnail_path"]:
+    if spec.code == "kuaishou":
+        ks_cover = target["thumbnail_path"] or target["portrait_thumbnail_path"]
+        if ks_cover:
+            arguments.extend(["--cover", ks_cover])
+    if spec.code == "toutiao" and target["thumbnail_path"]:
         arguments.extend(["--cover", target["thumbnail_path"]])
     if target["tags"]:
         arguments.extend(["--tags", target["tags"]])
