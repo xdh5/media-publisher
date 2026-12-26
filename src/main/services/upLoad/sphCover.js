@@ -7,32 +7,17 @@ export async function uploadSphCover(page, filename, share = false) {
   const heading = share ? "编辑分享卡片" : "编辑个人主页卡片";
   setPublishStage(page, `打开视频号${heading}封面编辑器`);
   console.log(`[sph] 正在打开${heading}`);
-  const uploadError = await page.evaluate(() => {
+  // 视频处理完成时卡片可能被重建，每次点击都重新定位。
+  const openCard = () => page.evaluate(query => {
     const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
-    const matched = String(root.textContent || "").replace(/\s+/g, " ").match(/网络出错[^。]*。?|请重新上传[^。]*。?|上传失败[^。]*。?/);
-    return matched ? matched[0].trim() : "";
-  });
-  if (uploadError) throw new Error(`视频号视频上传异常（${uploadError}），无法设置封面，停止发表`);
-  await page.waitForFunction(() => {
-    const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
-    const text = String(root.textContent || "").replace(/\s+/g, " ");
-    if (/网络出错|请重新上传|上传失败/.test(text)) return true;
-    const component = root.querySelector(".cover-preview-wrap")?.__vue__;
-    return component && !component.disabled && !component.disableTip && component.width > 0 && component.height > 0;
-  }, { timeout: 0, polling: 250 });
-  const uploadErrorAfterWait = await page.evaluate(() => {
-    const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
-    const matched = String(root.textContent || "").replace(/\s+/g, " ").match(/网络出错[^。]*。?|请重新上传[^。]*。?|上传失败[^。]*。?/);
-    return matched ? matched[0].trim() : "";
-  });
-  if (uploadErrorAfterWait) throw new Error(`视频号视频上传异常（${uploadErrorAfterWait}），无法设置封面，停止发表`);
-  const edit = await page.waitForSelector(`wujie-app.wujie_iframe >>> ${selector}`, { visible: true, timeout: 0 });
-  const openCard = () => edit.evaluate(element => {
-    // 卡片点击后阻止事件冒泡，避免平台的外部点击监听立即关闭推荐菜单。
+    const element = root.querySelector(query);
+    if (!element?.getBoundingClientRect().width) return;
     element.addEventListener("click", event => event.stopPropagation(), { once: true });
     element.click();
-  });
+  }, selector);
   await openCard();
+  let cardOpenedAt = Date.now();
+  let cardAttempts = 1;
   let editorReady = false;
   let clickedAt = 0;
   let attempts = 0;
@@ -45,7 +30,7 @@ export async function uploadSphCover(page, filename, share = false) {
       await title.dispose();
     }
     if (editorReady) break;
-    if (clickedAt && Date.now() - clickedAt > 5000) {
+    if (Date.now() - (clickedAt || cardOpenedAt) > 5000) {
       const state = await page.evaluate(() => {
         const root = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot || document;
         const visible = node => node.getBoundingClientRect().width > 0 && getComputedStyle(node).visibility !== "hidden";
@@ -57,7 +42,14 @@ export async function uploadSphCover(page, filename, share = false) {
       if (attempts >= 3 || state.messages.length) {
         throw new Error(`视频号${heading}未打开，尚未提交。${state.messages.join("，")}`);
       }
-      if (!state.menu) await openCard();
+      if (!state.menu) {
+        if (cardAttempts >= 3) throw new Error(`视频号${heading}点击三次仍未打开菜单或编辑器，尚未提交`);
+        await openCard();
+        cardAttempts += 1;
+      } else if (!clickedAt) {
+        throw new Error(`视频号${heading}菜单没有可用的直接编辑按钮，尚未提交`);
+      }
+      cardOpenedAt = Date.now();
       clickedAt = 0;
     }
     if (!clickedAt) {

@@ -131,9 +131,11 @@ async function doUpload(data, transport, queueDone) {
         payload.status === false
       ) {
         console.error("[发布失败阶段]", JSON.stringify({ ...getPublishProgress(page), message: payload.message }));
-        // 官方定时发布已经完成上传并操作平台页面，失败后自动重试可能重复提交。
-        // 直接返回真实失败结果，让调用方决定是否按新时间重新发起。
-        if (data.officialScheduledPublish || payload.needsAttention || payload.retryable === false) {
+        // 视频号仅在提交前的上传阶段允许重开一次窗口。
+        const uploadFailure = data.pt === "视频号" && payload.retryUpload === true;
+        const retryUpload = uploadFailure && currentAttempt === 1 && currentAttempt < maxRetries;
+        if (((data.officialScheduledPublish || uploadFailure) && !retryUpload) ||
+            payload.needsAttention || payload.retryable === false) {
           const replied = transport.reply(channel, ...args);
           finishOnce();
           return replied;

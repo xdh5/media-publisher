@@ -287,14 +287,16 @@ async function ensureSphFileSelected(page, filePath, attempts = 3) {
   );
 }
 
-async function waitSphUploadProcessing(page) {
+async function waitSphUploadProcessing(page, requireCover = false) {
   setPublishStage(page, "等待视频号视频上传和平台处理完成");
   let lastProgress = "";
+  let processingSince = 0;
   while (!page.isClosed()) {
-    const state = await page.evaluate(() => {
+    const state = await page.evaluate(needsCover => {
       const app = document.querySelector("wujie-app.wujie_iframe");
       const root = app?.shadowRoot || document;
-      const pageText = String(root.textContent || "").replace(/\s+/g, " ");
+      const pageText = (root === document ? document.body.innerText :
+        Array.from(root.children, node => node.innerText || "").join(" ")).replace(/\s+/g, " ");
       const uploadErrorMatch = pageText.match(/网络出错[^。]*。?|请重新上传[^。]*。?|上传失败[^。]*。?/);
       if (uploadErrorMatch) {
         return { error: uploadErrorMatch[0].trim(), done: false, progress: "上传失败" };
@@ -302,7 +304,7 @@ async function waitSphUploadProcessing(page) {
       // 「删除」标签从上传开始就会出现，不能作为完成标志。平台在未完成时会明确
       // 显示“文件上传中，请等待完成后再编辑”，此时发表按钮虽无 disabled 属性，
       // 实际仍是灰色且点击无效。
-      const processing = /文件上传中|正在上传|上传中，请等待|视频处理中|正在处理/.test(pageText);
+      const processing = /取消上传|文件上传中|正在上传|上传中，请等待|视频处理中|正在处理/.test(pageText);
       const progressTexts = Array.from(
         root.querySelectorAll('.ant-progress, [class*="progress"], [role="progressbar"]')
       )
@@ -321,18 +323,27 @@ async function waitSphUploadProcessing(page) {
       const percentage = percentages.length ? Math.min(...percentages) : null;
       const form = root.querySelector(".form-btns");
       const publishGroup = form && form.querySelector(":scope > div:last-child");
+      const cover = root.querySelector(".cover-preview-wrap")?.__vue__;
+      const ready = !needsCover || (cover && !cover.disabled && !cover.disableTip &&
+        cover.width > 0 && cover.height > 0);
       return {
-        done: !processing && (percentage === null || percentage >= 100) &&
+        done: ready && !processing && (percentage === null || percentage >= 100) &&
           Boolean(publishGroup && publishGroup.querySelector("button,[role='button']")),
+        transferring: percentage !== null && percentage < 100,
+        tip: cover?.disableTip,
         progress: percentage === null ? "平台处理中" : `${percentage}%`,
       };
-    });
-    if (state.error) {
-      throw new Error(`视频号视频上传出错：${state.error}`);
-    }
+    }, requireCover);
     if (state.done) {
-      await page.waitForTimeout(2000);
       return;
+    }
+    // 传输进度消失后，平台仍可能在处理视频或返回网络错误。
+    processingSince = state.transferring ? 0 : processingSince || Date.now();
+    if (state.error || (processingSince && Date.now() - processingSince >= 240000)) {
+      const reason = state.error || state.tip || "平台处理超时，封面仍不可编辑";
+      const error = new Error(`视频号视频尚未提交：${reason}`);
+      error.retryUpload = !state.error || /网络出错|请重新上传/.test(state.error);
+      throw error;
     }
     if (state.progress !== lastProgress) {
       lastProgress = state.progress;
@@ -540,7 +551,8 @@ export default async function (page, data, window, event, onFinish) {
       );
     }
 
-    await waitSphUploadProcessing(page);
+    const { coverPath, portraitCoverPath } = data.publishOptions || {};
+    await waitSphUploadProcessing(page, Boolean(coverPath && portraitCoverPath));
 
     setPublishStage(page, "核验视频号上传后的描述和短标题");
     let textState = await readSphTextState(
@@ -570,7 +582,6 @@ export default async function (page, data, window, event, onFinish) {
     console.log(`[sph] 文案发布前校验成功：${JSON.stringify(textState)}`);
 
     setPublishStage(page, "设置视频号主页和分享封面");
-    const { coverPath, portraitCoverPath } = data.publishOptions || {};
     if (coverPath && portraitCoverPath) await uploadSphCovers(page, portraitCoverPath, coverPath);
 
     if (data.publishOptions?.declareOriginal === true) {
@@ -612,6 +623,7 @@ export default async function (page, data, window, event, onFinish) {
       ...data,
       status: false,
       needsAttention: submitting,
+      retryUpload: !submitting && err?.retryUpload === true,
       outcome: publication || (submitting ? "unknown" : undefined),
       message:
         detail && detail.length > 400
